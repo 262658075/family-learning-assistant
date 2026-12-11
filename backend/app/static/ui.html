@@ -1,0 +1,535 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家庭学习助理 · 试用台</title>
+<link rel="stylesheet" href="/static/companion.css">
+</head>
+<body class="page-ui">
+<div class="wrap">
+
+  <header>
+    <h1>🐋 家庭学习助理 · 试用台</h1>
+    <p>不用懂代码。按顺序点几下就行，全部中文。</p>
+  </header>
+
+  <div class="status" id="status">
+    <span class="dot"></span><span id="statusText">还没登录</span>
+  </div>
+
+  <!-- 第一步 -->
+  <div class="card">
+    <h2>第一步：用后台密码进入</h2>
+    <p class="hint">这台服务器是单家庭部署：全家一个后台密码，不注册账号。还没设置过？先去
+      <a href="/parent">家庭后台</a> 设置。</p>
+    <div class="row">
+      <div>
+        <label>后台密码</label>
+        <input id="consolePassword" type="password" autocomplete="current-password" placeholder="全家共用的后台密码">
+      </div>
+    </div>
+    <button id="btnConsoleLogin">进入</button>
+    <div class="msg" id="authMsg"></div>
+  </div>
+
+  <!-- 第二步 -->
+  <div class="card">
+    <h2>第二步：添加一个孩子</h2>
+    <p class="hint">一个家庭可以有好几个孩子，每个孩子以后都会有自己独立的助理。</p>
+    <div class="row">
+      <div>
+        <label>孩子的名字 / 称呼</label>
+        <input id="childName" type="text" placeholder="比如 小明">
+      </div>
+      <div>
+        <label>年级（随便写）</label>
+        <input id="childGrade" type="text" placeholder="比如 小学1年级">
+      </div>
+    </div>
+    <button id="btnAddChild">添加孩子</button>
+    <div class="msg" id="childMsg"></div>
+  </div>
+
+  <!-- 第三步 -->
+  <div class="card">
+    <h2>第三步：看看有哪些孩子</h2>
+    <p class="hint">这里只会显示你自己家的孩子，别人的看不到——这正是要验证的第一件事。</p>
+    <button id="btnRefresh" class="ghost">刷新列表</button>
+    <div id="kidsBox"><p class="empty">登录之后这里会显示孩子名单。</p></div>
+    <div class="msg" id="listMsg"></div>
+  </div>
+
+  <!-- 第四步：聊天 -->
+  <div class="card">
+    <h2>第四步：跟孩子聊天</h2>
+    <p class="hint">选一个孩子，就能跟他的助理说话。它记得这段对话里前面说过的话。</p>
+    <label>选哪个孩子</label>
+    <select id="chatChild"><option value="">— 先在上面添加或选择孩子 —</option></select>
+    <div class="hint" id="stageLine" style="margin-top:8px"></div>
+    <button id="btnOpenChat" class="ghost">开始 / 打开对话</button>
+    <div class="msg" id="chatMsg"></div>
+
+    <div class="chatbox" id="chatBox">
+      <p class="empty">选好孩子、点「开始对话」，然后在这里打字。</p>
+    </div>
+    <div class="composer">
+      <input id="chatInput" type="text" placeholder="在这里打字，回车发送" disabled>
+      <button id="btnSend" disabled>发送</button>
+    </div>
+    <div class="msg" id="sendMsg"></div>
+  </div>
+
+  <!-- 第五步：记忆审核 -->
+  <div class="card">
+    <h2>第五步：审核助理想记住的事</h2>
+    <p class="hint">助理只能「提议」，要不要记下来由你决定。没通过的内容，它聊天时看不到。</p>
+    <label>选哪个孩子</label>
+    <select id="memChild"><option value="">— 选一个孩子 —</option></select>
+    <button id="btnLoadMem" class="ghost">刷新待审核</button>
+    <div class="msg" id="memMsg"></div>
+    <div id="memBox"><p class="empty">登录并选好孩子后，这里会列出等待审核的记忆。</p></div>
+  </div>
+
+  <!-- 第六步：授权 -->
+  <div class="card">
+    <h2>第六步：谁能看这个孩子说过什么</h2>
+    <p class="hint">孩子的聊天属于孩子。默认谁都看不了，勾上才算授权；随时可以取消。</p>
+    <label>选哪个孩子</label>
+    <select id="permChild"><option value="">— 选一个孩子 —</option></select>
+    <button id="btnLoadPerm" class="ghost">刷新授权</button>
+    <div class="msg" id="permMsg"></div>
+    <div id="permBox"><p class="empty">选好孩子后，这里会列出每位家庭成员能做什么。</p></div>
+  </div>
+
+  <div class="card">
+    <h2>用完了想退出？</h2>
+    <p class="hint">只是清掉这台电脑上记住的登录状态，不会删数据。</p>
+    <button id="btnLogout" class="danger">清空登录状态</button>
+  </div>
+
+  <footer>
+    本页只是本地试用，别录入真实儿童资料。<br>
+    技术上打开的是 <code>http://localhost:8000/ui</code>
+  </footer>
+</div>
+
+<script>
+const TOKEN_KEY = "pc_token";
+const $ = (id) => document.getElementById(id);
+let currentConversationId = null;
+
+function token() { return localStorage.getItem(TOKEN_KEY) || ""; }
+function setToken(t) { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); }
+
+function showMsg(id, kind, text) {
+  const el = $(id);
+  el.textContent = text;
+  el.className = "msg " + kind;   // kind: ok / err / warn
+}
+function hideMsg(id) { $(id).className = "msg"; }
+
+function explain(status, detail) {
+  const map = {
+    400: "账号属于多个家庭，需要先指定看哪一个（这个页面暂时只支持单一家庭）。",
+    401: "未登录，或者登录已经过期（令牌默认 1 小时）。请重新登录一次。",
+    403: "没有权限做这件事。比如「协作者」身份不能创建孩子档案。",
+    404: "没找到这个孩子或这段对话（也可能它不属于你家）。",
+    409: "这个账号或名字已经存在了，换一个。",
+    422: "填写的内容不符合要求——密码至少 12 位。",
+    500: "服务器出错了，请把下面这段发给汐。"
+  };
+  let text = map[status] || ("出了点问题（状态码 " + status + "）。");
+  if (detail) text += "\n细节：" + (typeof detail === "string" ? detail : JSON.stringify(detail));
+  return text;
+}
+
+async function api(path, options = {}) {
+  const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
+  if (token()) headers["Authorization"] = "Bearer " + token();
+  const resp = await fetch(path, Object.assign({}, options, { headers }));
+  let data = null;
+  try { data = await resp.json(); } catch (e) { data = null; }
+  if (!resp.ok) throw { status: resp.status, detail: data && data.detail ? data.detail : null };
+  return data;
+}
+
+function escapeHtml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+async function refreshAll() {
+  hideMsg("authMsg"); hideMsg("childMsg"); hideMsg("listMsg");
+  if (!token()) {
+    $("status").className = "status";
+    $("statusText").textContent = "还没登录";
+    $("kidsBox").innerHTML = '<p class="empty">登录之后这里会显示孩子名单。</p>';
+    fillChildSelect([]);
+    return;
+  }
+  try {
+    const me = await api("/api/v1/auth/me");
+    let famText = "";
+    try { const fam = await api("/api/v1/families/me"); famText = "（家庭：" + fam.name + "）"; } catch (e) {}
+    $("status").className = "status on";
+    $("statusText").textContent = "已登录：" + me.display_name + " / " + me.email + famText;
+    await loadChildren();
+  } catch (e) {
+    if (e.status === 401) {
+      setToken("");
+      $("status").className = "status";
+      $("statusText").textContent = "登录已过期，请重新登录";
+    } else showMsg("listMsg", "err", explain(e.status, e.detail));
+  }
+}
+
+let kidsCache = [];
+
+function fillChildSelect(kids) {
+  kidsCache = kids || [];
+  const sel = $("chatChild");
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">— 选一个孩子 —</option>' +
+    kidsCache.map(k => '<option value="' + escapeHtml(k.id) + '">' + escapeHtml(k.display_name) + '</option>').join("");
+  if (keep && kidsCache.some(k => k.id === keep)) sel.value = keep;
+
+  const permSel = $("permChild");
+  const keepPerm = permSel.value;
+  permSel.innerHTML = '<option value="">— 选一个孩子 —</option>' +
+    kidsCache.map(k => '<option value="' + escapeHtml(k.id) + '">' + escapeHtml(k.display_name) + '</option>').join("");
+  if (keepPerm && kidsCache.some(k => k.id === keepPerm)) permSel.value = keepPerm;
+
+  const memSel = $("memChild");
+  const keepMem = memSel.value;
+  memSel.innerHTML = '<option value="">— 选一个孩子 —</option>' +
+    kidsCache.map(k => '<option value="' + escapeHtml(k.id) + '">' + escapeHtml(k.display_name) + '</option>').join("");
+  if (keepMem && kidsCache.some(k => k.id === keepMem)) memSel.value = keepMem;
+
+  updateStageLine();
+}
+
+const CATEGORY_NAMES = { interest: "兴趣", preference: "偏好", goal: "目标", fact: "事实" };
+
+async function loadMemories() {
+  hideMsg("memMsg");
+  const childId = $("memChild").value;
+  const box = $("memBox");
+  if (!childId) {
+    box.innerHTML = '<p class="empty">先在上面选一个孩子。</p>';
+    return;
+  }
+  try {
+    const pending = await api("/api/v1/children/" + childId + "/memories?status=pending");
+    const accepted = await api("/api/v1/children/" + childId + "/memories?status=accepted");
+    let html = "";
+
+    if (!pending.length) {
+      html += '<p class="empty">没有等待审核的记忆。让孩子多聊几句，再点「刷新待审核」。</p>';
+    } else {
+      html += '<p class="hint" style="margin-top:14px">待审核 ' + pending.length + ' 条：</p>';
+      html += pending.map(function (m) {
+        const cat = CATEGORY_NAMES[m.category] || m.category;
+        const conf = (m.confidence == null) ? "—" : Math.round(m.confidence * 100) + "%";
+        return '<div class="memitem">' +
+          '<div class="memhead"><span class="tag">' + escapeHtml(cat) + '</span>' +
+          '<span class="memdate">' + escapeHtml(m.source_date || "") + '</span></div>' +
+          '<div class="memcontent">' + escapeHtml(m.content) + '</div>' +
+          '<div class="memquote">孩子原话：「' + escapeHtml(m.source_quote) + '」</div>' +
+          '<div class="memmeta">模型把握：' + conf + '</div>' +
+          '<div class="membtns">' +
+          '<button class="ok" data-id="' + escapeHtml(m.id) + '" data-d="accept">记住它</button>' +
+          '<button class="danger" data-id="' + escapeHtml(m.id) + '" data-d="reject">不要记</button>' +
+          '</div></div>';
+      }).join("");
+    }
+
+    if (accepted.length) {
+      html += '<p class="hint" style="margin-top:18px">已经记住 ' + accepted.length + ' 条（助理聊天时能看到）：</p>';
+      html += '<ul class="kids">' + accepted.map(function (m) {
+        return '<li><div class="name">' + escapeHtml(m.content) +
+          ' <button class="fixbtn" data-mid="' + escapeHtml(m.id) + '">说错了</button></div>' +
+          '<div class="meta">' + escapeHtml(CATEGORY_NAMES[m.category] || m.category) +
+          ' · ' + escapeHtml(m.source_date || "") + ' · 原话「' + escapeHtml(m.source_quote) + '」</div></li>';
+      }).join("") + '</ul>';
+    }
+
+    box.innerHTML = html;
+    box.querySelectorAll("button.fixbtn").forEach(function (btn) {
+      btn.addEventListener("click", function () { correctMemory(btn.getAttribute("data-mid")); });
+    });
+    box.querySelectorAll("button[data-id]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        reviewMemory(btn.getAttribute("data-id"), btn.getAttribute("data-d"), btn);
+      });
+    });
+  } catch (e) {
+    showMsg("memMsg", "err", explain(e.status, e.detail));
+  }
+}
+
+const ROLE_NAMES = { parent: "家长", guardian: "监护人", collaborator: "协作者" };
+
+async function loadPermissions() {
+  hideMsg("permMsg");
+  const childId = $("permChild").value;
+  const box = $("permBox");
+  if (!childId) {
+    box.innerHTML = '<p class="empty">先在上面选一个孩子。</p>';
+    return;
+  }
+  try {
+    const data = await api("/api/v1/children/" + childId + "/permissions");
+    if (!data.members.length) {
+      box.innerHTML = '<p class="empty">这个家庭还没有其他成员。</p>';
+      return;
+    }
+    const head = '<tr><th>家庭成员</th>' +
+      data.permissions.map(p => '<th>' + escapeHtml(p.label) + '</th>').join("") + '</tr>';
+    const rows = data.members.map(function (m) {
+      const mine = m.permissions;
+      const cells = data.permissions.map(function (p) {
+        const on = mine.indexOf(p.key) >= 0;
+        return '<td><input type="checkbox" data-user="' + escapeHtml(m.user_id) +
+          '" data-perm="' + escapeHtml(p.key) + '"' + (on ? " checked" : "") + '></td>';
+      }).join("");
+      return '<tr><td><div class="name">' + escapeHtml(m.display_name) +
+        '</div><div class="meta">' + escapeHtml(ROLE_NAMES[m.role] || m.role) + '</div></td>' +
+        cols(cells) + '</tr>';
+    }).join("");
+    box.innerHTML = '<table class="permtable">' + head + rows + '</table>';
+    box.querySelectorAll('input[type=checkbox]').forEach(function (cb) {
+      cb.addEventListener("change", function () {
+        togglePermission(cb.getAttribute("data-user"), cb.getAttribute("data-perm"), cb.checked, cb);
+      });
+    });
+  } catch (e) {
+    showMsg("permMsg", "err", explain(e.status, e.detail));
+  }
+}
+
+function cols(cells) {
+  return cells;
+}
+
+async function togglePermission(userId, permission, granted, cb) {
+  hideMsg("permMsg");
+  try {
+    await api("/api/v1/children/" + $("permChild").value + "/permissions", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId, permission: permission, granted: granted }),
+    });
+    showMsg("permMsg", "ok", granted ? "已授权。" : "已撤销。");
+  } catch (e) {
+    if (cb) cb.checked = !granted;
+    showMsg("permMsg", "err", explain(e.status, e.detail));
+  }
+}
+
+async function correctMemory(memoryId) {
+  hideMsg("memMsg");
+  const fixed = prompt("正确的是什么？（会替换掉这条，旧记录作废）");
+  if (!fixed) return;
+  try {
+    await api("/api/v1/memories/" + memoryId + "/correct", {
+      method: "POST", body: JSON.stringify({ content: fixed }),
+    });
+    await loadMemories();
+    showMsg("memMsg", "ok", "已改：旧的那条作废，新的生效。");
+  } catch (e) {
+    showMsg("memMsg", "err", explain(e.status, e.detail));
+  }
+}
+
+async function reviewMemory(id, decision, btn) {
+  hideMsg("memMsg");
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/v1/memories/" + id + "/review", { method: "POST", body: JSON.stringify({ decision: decision }) });
+    await loadMemories();          // 先刷新列表（它会清掉旧提示），再显示结果
+    showMsg("memMsg", "ok", decision === "accept" ? "记住了，以后聊天会带上这条（带来源）。" : "没记住，这条仍留在库里作记录，但助理不会引用。");
+  } catch (e) {
+    showMsg("memMsg", "err", explain(e.status, e.detail));
+    if (btn) btn.disabled = false;
+  }
+}
+
+function updateStageLine() {
+  const id = $("chatChild").value;
+  const kid = kidsCache.find(k => k.id === id);
+  const line = $("stageLine");
+  if (!kid) { line.textContent = ""; return; }
+  line.textContent = "这个孩子的说话方式：" + (kid.stage_label || "未知") +
+    "（按年级「" + (kid.grade || "没填") + "」自动判定）";
+}
+
+async function loadChildren() {
+  const kids = await api("/api/v1/children");
+  fillChildSelect(kids);
+  const box = $("kidsBox");
+  if (!kids || kids.length === 0) {
+    box.innerHTML = '<p class="empty">还没有孩子，在上面「第二步」添加一个试试。</p>';
+    return;
+  }
+  box.innerHTML = '<ul class="kids">' + kids.map(function (k) {
+    const when = k.created_at ? new Date(k.created_at).toLocaleString("zh-CN") : "";
+    return '<li><div class="name">' + escapeHtml(k.display_name) + '</div>' +
+           '<div class="meta">年级：' + escapeHtml(k.grade || "没填") +
+           ' · 说话方式：' + escapeHtml(k.stage_label || "未知") +
+           ' · 添加时间：' + when + '</div></li>';
+  }).join("") + '</ul>';
+}
+
+function renderMessages(list) {
+  const box = $("chatBox");
+  if (!list || list.length === 0) {
+    box.innerHTML = '<p class="empty">还没有说过话，在下面打一句试试。</p>';
+    return;
+  }
+  box.innerHTML = list.map(function (m) {
+    const who = m.role === "user" ? "孩子" : "助理";
+    const cls = m.role === "user" ? "user" : "assistant";
+    return '<div class="bubble ' + cls + '"><span class="who">' + who + '</span>' +
+           escapeHtml(m.content) + '</div>';
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+function appendBubble(role, content) {
+  const box = $("chatBox");
+  if (box.querySelector(".empty")) box.innerHTML = "";
+  const who = role === "user" ? "孩子" : "助理";
+  const cls = role === "user" ? "user" : "assistant";
+  const div = document.createElement("div");
+  div.className = "bubble " + cls;
+  div.innerHTML = '<span class="who">' + who + '</span>' + escapeHtml(content);
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+$("btnConsoleLogin").addEventListener("click", async function () {
+  hideMsg("authMsg");
+  const password = $("consolePassword").value;
+  if (!password) return showMsg("authMsg", "err", "先填后台密码。");
+  $("btnConsoleLogin").disabled = true;
+  try {
+    const r = await api("/api/v1/auth/console/login", { method: "POST", body: JSON.stringify({ password }) });
+    setToken(r.access_token);
+    $("consolePassword").value = "";
+    showMsg("authMsg", "ok", "已进入 ✅ 下一步：往下填孩子的名字。");
+    await refreshAll();
+  } catch (e) {
+    const hint = e.status === 404 ? "还没设置后台密码，先去 /parent 设置。" : "";
+    showMsg("authMsg", "err", hint || explain(e.status, e.detail));
+  }
+  finally { $("btnConsoleLogin").disabled = false; }
+});
+
+$("btnAddChild").addEventListener("click", async function () {
+  hideMsg("childMsg");
+  if (!token()) return showMsg("childMsg", "err", "先用后台密码进入。");
+  const name = $("childName").value.trim();
+  if (!name) return showMsg("childMsg", "err", "孩子的名字要填一个。");
+  $("btnAddChild").disabled = true;
+  try {
+    const kid = await api("/api/v1/children", {
+      method: "POST",
+      body: JSON.stringify({ display_name: name, grade: $("childGrade").value.trim() || null, preferred_language: "zh-CN" })
+    });
+    showMsg("childMsg", "ok", "已经加上「" + kid.display_name + "」了 ✅ 下面列表里能看到，也可以去第四步跟它聊天。");
+    $("childName").value = ""; $("childGrade").value = "";
+    await loadChildren();
+  } catch (e) { showMsg("childMsg", "err", explain(e.status, e.detail)); }
+  finally { $("btnAddChild").disabled = false; }
+});
+
+$("btnLoadMem").addEventListener("click", loadMemories);
+$("btnLoadPerm").addEventListener("click", loadPermissions);
+
+$("btnRefresh").addEventListener("click", async function () {
+  hideMsg("listMsg");
+  if (!token()) return showMsg("listMsg", "err", "先用后台密码进入。");
+  try { await loadChildren(); showMsg("listMsg", "ok", "已经刷新了。"); }
+  catch (e) { showMsg("listMsg", "err", explain(e.status, e.detail)); }
+});
+
+$("btnOpenChat").addEventListener("click", async function () {
+  hideMsg("chatMsg"); hideMsg("sendMsg");
+  const childId = $("chatChild").value;
+  if (!childId) return showMsg("chatMsg", "err", "先在上面选一个孩子。");
+  $("btnOpenChat").disabled = true;
+  try {
+    const convs = await api("/api/v1/children/" + childId + "/conversations");
+    let convId = convs && convs.length ? convs[0].id : null;
+    if (!convId) {
+      const c = await api("/api/v1/children/" + childId + "/conversations", { method: "POST", body: JSON.stringify({}) });
+      convId = c.id;
+    }
+    currentConversationId = convId;
+    const msgs = await api("/api/v1/conversations/" + convId + "/messages");
+    renderMessages(msgs);
+    $("chatInput").disabled = false;
+    $("btnSend").disabled = false;
+    $("chatInput").focus();
+    showMsg("chatMsg", "ok", "对话已经打开了，在下面打字吧。");
+  } catch (e) { showMsg("chatMsg", "err", explain(e.status, e.detail)); }
+  finally { $("btnOpenChat").disabled = false; }
+});
+
+async function sendMessage() {
+  hideMsg("sendMsg");
+  if (!currentConversationId) return showMsg("sendMsg", "err", "先点「开始 / 打开对话」。");
+  const text = $("chatInput").value.trim();
+  if (!text) return;
+  $("chatInput").value = "";
+  $("btnSend").disabled = true;
+  appendBubble("user", text);
+  const box = $("chatBox");
+  const typing = document.createElement("div");
+  typing.className = "typing";
+  typing.textContent = "助理正在想……";
+  box.appendChild(typing);
+  box.scrollTop = box.scrollHeight;
+
+  try {
+    const r = await api("/api/v1/conversations/" + currentConversationId + "/messages",
+                        { method: "POST", body: JSON.stringify({ content: text }) });
+    typing.remove();
+    if (r.assistant_message) {
+      appendBubble("assistant", r.assistant_message.content);
+    } else {
+      showMsg("sendMsg", "warn", "你这句话已经存下来了，但助理没回上：" + (r.ai_error || "未知原因"));
+    }
+  } catch (e) {
+    typing.remove();
+    showMsg("sendMsg", "err", explain(e.status, e.detail));
+  } finally {
+    $("btnSend").disabled = false;
+    $("chatInput").focus();
+  }
+}
+
+$("btnSend").addEventListener("click", sendMessage);
+$("chatChild").addEventListener("change", function () {
+  currentConversationId = null;
+  $("chatInput").disabled = true; $("btnSend").disabled = true;
+  $("chatBox").innerHTML = '<p class="empty">点「开始 / 打开对话」，然后在这里打字。</p>';
+  updateStageLine();
+});
+$("chatInput").addEventListener("keydown", function (ev) {
+  if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); sendMessage(); }
+});
+
+$("btnLogout").addEventListener("click", function () {
+  setToken("");
+  currentConversationId = null;
+  $("chatBox").innerHTML = '<p class="empty">选好孩子、点「开始对话」，然后在这里打字。</p>';
+  $("chatInput").disabled = true; $("btnSend").disabled = true;
+  refreshAll();
+  showMsg("authMsg", "ok", "已清空登录状态。");
+});
+
+refreshAll();
+</script>
+</body>
+</html>

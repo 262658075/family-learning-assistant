@@ -1,0 +1,7 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+piper-tts==1.9.0
+# MeloTTS 走 sherpa-onnx 的 ONNX 版：不带 PyTorch（省 GB 级依赖），也不初始化
+# 日语分词器（那是之前容器 500 的根因）。
+sherpa-onnx==2.0.3

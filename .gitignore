@@ -1,0 +1,57 @@
+# secrets / local state
+.env
+.env.*
+!.env.example
+*.crt
+*.key
+*.pem
+*.p12
+*.pfx
+
+# local data and generated artifacts
+backups/
+logs/
+_scratch/
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# speech models are downloaded separately
+backend/tts_service/voices/*.onnx
+backend/tts_service/voices/*.onnx.json
+backend/tts_service/voices/melo/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / frontend build output
+node_modules/
+dist/
+build/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# local delivery packs
+pip-build-tracker-*/
+pip-ephem-wheel-cache-*/
+pip-install-*/
+pip-unpack-*/
+eval-local/

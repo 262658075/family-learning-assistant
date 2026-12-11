@@ -1,0 +1,30 @@
+{
+    # Local CA for LAN HTTPS. Set LAN_HOST in .env.
+    local_certs
+    default_sni {$LAN_HOST}
+}
+
+# LAN address, e.g. https://192.168.1.10
+{$LAN_HOST} {
+    tls internal
+    request_body {
+        max_size 10MB
+    }
+    reverse_proxy api:8000
+    encode gzip
+}
+
+# Optional hostname; point it at the host in your router/hosts file.
+companion.local {
+    tls internal
+    request_body {
+        max_size 10MB
+    }
+    reverse_proxy api:8000
+    encode gzip
+}
+
+# Plain HTTP only redirects to HTTPS.
+http://{$LAN_HOST} {
+    redir https://{host}{uri} permanent
+}

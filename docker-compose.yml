@@ -1,0 +1,82 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-companion}
+      POSTGRES_USER: ${POSTGRES_USER:-companion_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_change_me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # 只绑本机回环：给宿主机上的 pytest 连测试库用，局域网里的手机访问不到 5432
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-companion_app} -d ${POSTGRES_DB:-companion}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+  api:
+    # 镜像名写死，交付包里的预构建镜像就叫这个。
+    # 写了它之后 compose 项目名可以随便改（网络 / 卷 / 容器名都跟着项目名走），
+    # 离线安装的 --no-build 也照样命中预构建镜像 —— 同机第二套就是靠「换项目名 + 换端口」。
+    image: project-companion-starter-api:latest
+    build: ./backend
+    env_file: .env
+    environment:
+      # 语音模型大小；base / small / medium
+      ASR_MODEL_SIZE: ${ASR_MODEL_SIZE:-base}
+      # 国内直连 huggingface 不通，走镜像
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+    volumes:
+      # 模型文件持久化：重建容器不用重下
+      - whisper_cache:/app/.cache/huggingface
+      # TTS 音频缓存：重建容器不丢，同一句话不重复烧额度
+      - tts_cache:/app/.cache/tts
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"   # 只给本机；局域网走 443/Caddy
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    restart: unless-stopped
+  # 本地 TTS（MeloTTS，CPU）。**可选服务**：
+  #   docker compose up -d tts    打开
+  #   docker compose stop tts     退回云端（API 会自动回退，孩子无感）
+  # 模型缓存放具名卷，重建容器不用重下。
+  tts:
+    build: ./backend/tts_service
+    image: project-companion-starter-tts:latest
+    environment:
+      TTS_DEVICE: cpu
+      TTS_LANG: ZH
+      TTS_MAX_CHARS: "300"
+      # 模型下到卷里；国内直连 huggingface 不通，走镜像
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+    volumes:
+      - tts_models:/models
+    ports:
+      # 只给本机 API 用；局域网访问不到，也不需要
+      - "127.0.0.1:${TTS_PORT:-8100}:8100"
+    restart: unless-stopped
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      LAN_HOST: ${LAN_HOST:-localhost}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+  tts_cache:
+  whisper_cache:
+  tts_models:

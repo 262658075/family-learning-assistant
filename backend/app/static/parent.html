@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>家庭后台</title>
+<link rel="stylesheet" href="/static/companion.css">
+</head>
+<body class="page-parent">
+<div class="wrap">
+  <!-- 进门：没设置过 → 设置后台密码；设置过 → 输密码 -->
+  <div id="gateCard" class="card">
+    <h1 id="gateTitle">家庭后台</h1>
+    <p class="muted" id="gateDesc">正在检查这台服务器的状态…</p>
+
+    <form id="setupForm" hidden onsubmit="event.preventDefault();setupConsole();">
+      <p class="muted">第一次使用：给全家设一个后台密码。家长进这里用这一个密码就够了，不用注册账号。</p>
+      <div id="pickWrap" hidden>
+        <label for="setupPick">这台机器上有多个家庭，后台要绑到哪一个？</label>
+        <select id="setupPick"></select>
+        <div class="hint">库里留着联调/评测数据时会出现这一栏。选错了不要紧：换一台机器重装不会受影响，但绑定之后这个后台就只管这一个家。</div>
+      </div>
+      <label for="setupPw">后台密码（至少 12 位）</label>
+      <input id="setupPw" type="password" autocomplete="new-password" placeholder="例如 Family-Console-2026!">
+      <label for="setupPw2">再输一遍</label>
+      <input id="setupPw2" type="password" autocomplete="new-password" placeholder="再输一遍">
+      <label for="setupFamily">家庭名字（可留空；填了就把上面选中的家庭改成这个名字）</label>
+      <input id="setupFamily" type="text" maxlength="120" placeholder="我的家">
+      <div class="row" style="margin-top:18px"><button type="submit">设置并进入</button></div>
+      <div class="hint">密码只存在这台服务器上。忘了可以让孩子端还能用，但后台要重新设置——请记牢。</div>
+    </form>
+
+    <form id="loginForm" hidden onsubmit="event.preventDefault();loginConsole();">
+      <label for="consolePw">后台密码</label>
+      <input id="consolePw" type="password" autocomplete="current-password" placeholder="全家共用的后台密码">
+      <div class="row" style="margin-top:18px"><button type="submit">进入后台</button></div>
+    </form>
+
+    <div id="gateErr" class="err"></div>
+  </div>
+
+  <div id="app" hidden>
+    <header class="bar">
+      <div><div style="font-size:18px;font-weight:600" id="familyName">—</div><div class="muted" id="meName"></div></div>
+      <button class="ghost small" style="flex:0 0 auto" onclick="logout()">退出</button>
+    </header>
+
+    <div class="tabs">
+      <button id="tabKids" class="on" onclick="switchTab('kids')">孩子</button>
+      <button id="tabPaper" onclick="switchTab('paper')">摸底试卷</button>
+      <button id="tabReview" onclick="switchTab('review')">记忆审核</button>
+      <button id="tabGrants" hidden onclick="switchTab('grants')">授权</button>
+      <button id="tabModel" hidden onclick="switchTab('model')">模型</button>
+    </div>
+
+    <section id="viewKids">
+      <div class="card"><h2>家里的孩子</h2><div id="kidList"></div></div>
+
+      <div class="card" id="kidPanel" hidden>
+        <h2 id="kidPanelTitle">—</h2>
+        <div class="row">
+          <button class="small ghost" onclick="resetChildPwd()">重置孩子密码</button>
+          <button class="small danger" onclick="setChildActive(false)">暂停登录</button>
+          <button class="small ghost" onclick="setChildActive(true)">恢复登录</button>
+        </div>
+        <div id="kidMsg" class="ok"></div>
+      </div>
+
+      <div class="card" id="paperCard" hidden>
+        <h2>摸底试卷</h2>
+        <p class="muted">
+          按孩子现在的年级出一份卷子：只考这个年级的关键知识，基础/中档/提高分开。
+          <b>文件只给你</b>——孩子端不能下载；你点了「让他做」，孩子的助理才会知道这张卷子，
+          一题一题陪着做、讲思路、帮他记。
+        </p>
+        <label for="paperSubject">科目</label>
+        <input id="paperSubject" type="text" maxlength="20" value="数学"
+               placeholder="数学 / 语文 / 英语，也可以自己写">
+        <label for="paperTextbook">教材版本（建议填）</label>
+        <input id="paperTextbook" type="text" maxlength="60"
+               placeholder="人教版 / 北师大版 / 苏教版…">
+        <label for="paperScope">这次只考哪些（章节 / 知识点，建议填）</label>
+        <input id="paperScope" type="text" maxlength="200"
+               placeholder="例如 第四单元 分数的意义与性质">
+        <label for="paperTarget">这轮算什么</label>
+        <select id="paperTarget">
+          <option value="formal">正式摸底（同科目默认 30 天内只做一次）</option>
+          <option value="practice">随堂练习（不受冷却）</option>
+          <option value="retest">阶段复测（学完一段再测）</option>
+        </select>
+        <label for="paperCount">题数（3~20）</label>
+        <input id="paperCount" type="number" min="3" max="20" value="12">
+        <label for="paperFocus">重点覆盖（必填）</label>
+        <input id="paperFocus" type="text" maxlength="120" value="随便"
+               placeholder="不知道就保留「随便」，也可以写：分数的加减、应用题">
+        <div class="row" style="margin-top:14px">
+          <button onclick="generatePaper()" id="paperGenBtn">生成一份</button>
+        </div>
+        <div id="paperMsg" class="ok"></div>
+        <div id="paperSettings" style="margin-top:14px">
+          <label for="paperCooldown">正式摸底冷却（天，0 = 不设冷却）</label>
+          <div class="row">
+            <input id="paperCooldown" type="number" min="0" max="365" value="30" style="flex:1">
+            <button class="small ghost" style="flex:0 0 auto" onclick="saveCooldown()">改这个</button>
+          </div>
+          <div id="paperSetMsg" class="ok"></div>
+        </div>
+        <div id="paperList" style="margin-top:12px"></div>
+        <div id="paperReportBox" hidden style="margin-top:14px"></div>
+        <details id="paperPreviewBox" hidden style="margin-top:12px">
+          <summary class="muted">看这份卷子的正文</summary>
+          <pre id="paperPreview" style="white-space:pre-wrap;font-size:13px;line-height:1.6"></pre>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>添加孩子</h2>
+        <label for="newKidName">名字</label>
+        <input id="newKidName" type="text" maxlength="100" placeholder="例如 小宇">
+        <label for="newKidGrade">年级（可留空）</label>
+        <input id="newKidGrade" type="text" maxlength="30" placeholder="例如 小学四年级 / 初一 / 高一">
+        <label for="newKidPw">孩子密码（可留空，留空则用默认 123456）</label>
+        <input id="newKidPw" type="password" autocomplete="new-password" placeholder="至少 6 位">
+        <div class="row" style="margin-top:14px"><button onclick="addChild()">添加</button></div>
+        <div id="addKidMsg" class="ok"></div>
+        <div id="addKidCred" hidden class="cred"></div>
+      </div>
+
+      <div class="card">
+        <h2>改后台密码</h2>
+        <label for="oldConsolePw">现在的后台密码</label>
+        <input id="oldConsolePw" type="password" autocomplete="current-password">
+        <label for="newConsolePw">新的后台密码（至少 12 位）</label>
+        <input id="newConsolePw" type="password" autocomplete="new-password">
+        <div class="row" style="margin-top:14px"><button class="ghost" onclick="changeConsolePassword()">改成这个</button></div>
+        <div id="consolePwMsg" class="ok"></div>
+      </div>
+    </section>
+
+    <section id="viewPaper" hidden>
+      <div class="card">
+        <h2>给谁出卷</h2>
+        <p class="muted">点一个孩子，下面就能生成一份摸底卷。</p>
+        <div id="paperKidList"></div>
+      </div>
+    </section>
+
+    <section id="viewReview" hidden>
+      <div class="card">
+        <h2>待审核记忆</h2>
+        <label>选择孩子</label>
+        <select id="reviewKid" onchange="loadPending()"></select>
+        <div id="pendingList" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- 只有「不是后台管理员」的旧账号才看得到；单家庭部署下家长永远看不到这一页 -->
+    <section id="viewGrants" hidden>
+      <div class="card" id="grantCard">
+        <h2>六项权限</h2>
+        <p class="muted">勾选即授权，取消即撤销。敏感权限（看聊天/审记忆）给自己授权时需要写理由。</p>
+        <label>选择孩子</label>
+        <select id="grantKid" onchange="loadGrants()"></select>
+        <div id="grantTable" style="margin-top:12px"></div>
+        <div id="grantMsg" class="ok"></div>
+      </div>
+      <div class="card" id="sensitiveCard">
+        <h2>敏感授权明细</h2>
+        <p class="muted">谁能读聊天、谁能审记忆，以及授权理由。</p>
+        <div id="sensitiveList"></div>
+      </div>
+    </section>
+
+    <!-- 模型与密钥：只有后台管理员看得到 -->
+    <section id="viewModel" hidden>
+      <div class="card">
+        <h2>模型与密钥</h2>
+        <p class="muted">改完立即生效，不用重启。密钥只存在这台机器的数据库里（加密存储），页面上永远只显示掩码。</p>
+        <label for="aiProvider">用哪家的模型</label>
+        <select id="aiProvider" onchange="onProviderChange()">
+          <option value="ark">火山方舟（豆包）</option>
+          <option value="deepseek">DeepSeek</option>
+        </select>
+        <label for="aiModel">模型名</label>
+        <input id="aiModel" maxlength="120" placeholder="例如 ark-code-latest">
+        <div class="chips" id="aiModelChips"></div>
+        <div class="hint">点上面的候选就填进去；也可以从火山方舟控制台复制一个手填。</div>
+        <label for="aiBaseUrl">接口地址</label>
+        <input id="aiBaseUrl" maxlength="300" placeholder="https://ark.cn-beijing.volces.com/api/plan/v3">
+        <label for="aiKey">密钥（留空 = 不改）</label>
+        <input id="aiKey" type="password" autocomplete="off" placeholder="还没设置密钥">
+        <div class="row" style="margin-top:16px">
+          <button class="ghost" id="aiTestBtn" onclick="testAiSettings()">测试连接</button>
+          <button id="aiSaveBtn" onclick="saveAiSettings()">保存</button>
+        </div>
+        <div id="aiMsg" class="ok"></div>
+        <div class="hint" id="aiMeta"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+let token = sessionStorage.getItem('pc_parent_token') || '';
+let me = null, family = null, kids = [], currentKid = null, papers = [];
+
+const PERMS = [
+  ['manage_profile', '管理档案'], ['manage_permissions', '管理授权'],
+  ['create_chat', '开新对话'], ['send_message', '发消息'],
+  ['read_chat', '看聊天记录'], ['review_memory', '审核记忆'],
+];
+const SENSITIVE = new Set(['read_chat', 'review_memory']);
+const ROLE_LABEL = { parent: '家长', member: '成员', child: '孩子' };
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function setMsg(id, text, ok) { const el = document.querySelector(id); if (el) { el.textContent = text || ''; el.className = ok ? 'ok' : 'err'; } }
+
+// opts.raw=true：登录/设置这类「本来就没令牌」的请求，401 不要触发自动退出
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (family && family.id) headers['X-Family-Id'] = family.id;
+  if (opts.body) headers['Content-Type'] = 'application/json';
+  const res = await fetch('/api/v1' + path, { ...opts, headers });
+  if (res.status === 401 && !opts.raw) { logout(); throw new Error('登录已失效，请重新输入后台密码'); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data && data.detail) || ('HTTP ' + res.status));
+  return data;
+}
+
+/* ---------- 进门：设置 / 登录 ---------- */
+
+async function showGate() {
+  document.querySelector('#app').hidden = true;
+  document.querySelector('#gateCard').hidden = false;
+  setMsg('#gateErr', '');
+  let configured = true;
+  try {
+    configured = (await api('/auth/console/status', { raw: true })).configured;
+  } catch (e) {
+    document.querySelector('#gateDesc').textContent = '连不上这台服务器：' + e.message;
+    return;
+  }
+  document.querySelector('#setupForm').hidden = configured;
+  document.querySelector('#loginForm').hidden = !configured;
+  if (configured) {
+    document.querySelector('#gateTitle').textContent = '家庭后台';
+    document.querySelector('#gateDesc').textContent = '输入全家共用的后台密码。';
+  } else {
+    document.querySelector('#gateTitle').textContent = '欢迎，先设一个后台密码';
+    document.querySelector('#gateDesc').textContent = '';
+    await loadFamilyChoices();
+  }
+}
+
+// 库里有多个家庭时，setup 不能再猜绑哪个 —— 让装机的人自己选。
+async function loadFamilyChoices() {
+  const wrap = document.querySelector('#pickWrap');
+  const pick = document.querySelector('#setupPick');
+  wrap.hidden = true;
+  pick.innerHTML = '';
+  let families = [];
+  try {
+    families = (await api('/auth/console/families', { raw: true })).families || [];
+  } catch (e) { return; }            // 拿不到候选就按「自动绑定」走，setup 会自己报错
+  if (families.length < 2) return;    // 0 个或 1 个：不用选
+  for (const f of families) {
+    const opt = document.createElement('option');
+    opt.value = f.id;
+    const who = f.parent_name ? '家长 ' + f.parent_name + ' · ' : '';
+    const when = (f.created_at || '').slice(0, 10);
+    opt.textContent = `${f.name}（${who}${f.members} 个成员 / ${f.children} 个孩子 · ${when}）`;
+    pick.appendChild(opt);
+  }
+  wrap.hidden = false;
+}
+
+async function setupConsole() {
+  setMsg('#gateErr', '');
+  const pw = document.querySelector('#setupPw').value;
+  const pw2 = document.querySelector('#setupPw2').value;
+  const familyName = document.querySelector('#setupFamily').value.trim();
+  if (pw.length < 12) { setMsg('#gateErr', '后台密码至少 12 位'); return; }
+  if (pw !== pw2) { setMsg('#gateErr', '两次输入的密码不一样'); return; }
+  try {
+    const body = { password: pw };
+    if (familyName) body.family_name = familyName;
+    if (!document.querySelector('#pickWrap').hidden) {
+      const fid = document.querySelector('#setupPick').value;
+      if (!fid) { setMsg('#gateErr', '请先选一个要绑定的家庭'); return; }
+      body.family_id = fid;
+    }
+    const data = await api('/auth/console/setup', { method: 'POST', raw: true, body: JSON.stringify(body) });
+    token = data.access_token;
+    sessionStorage.setItem('pc_parent_token', token);
+    document.querySelector('#setupPw').value = '';
+    document.querySelector('#setupPw2').value = '';
+    await boot();
+  } catch (e) { setMsg('#gateErr', e.message); }
+}
+
+async function loginConsole() {
+  setMsg('#gateErr', '');
+  const pw = document.querySelector('#consolePw').value;
+  if (!pw) { setMsg('#gateErr', '请输入后台密码'); return; }
+  try {
+    const data = await api('/auth/console/login', { method: 'POST', raw: true, body: JSON.stringify({ password: pw }) });
+    token = data.access_token;
+    sessionStorage.setItem('pc_parent_token', token);
+    document.querySelector('#consolePw').value = '';
+    await boot();
+  } catch (e) { setMsg('#gateErr', e.message); }
+}
+
+function logout() {
+  token = ''; me = null; family = null; kids = []; currentKid = null; papers = [];
+  sessionStorage.removeItem('pc_parent_token');
+  // 清掉已经渲染的敏感内容（多人共用设备时不留痕）
+  for (const id of ['kidList', 'grantTable', 'sensitiveList', 'pendingList',
+                    'addKidCred', 'addKidMsg', 'kidMsg', 'consolePwMsg',
+                    'aiMsg', 'aiMeta', 'aiModelChips', 'paperList', 'paperMsg', 'paperPreview']) {
+    const el = document.querySelector('#' + id);
+    if (el) el.innerHTML = '';
+  }
+  for (const id of ['kidPanel', 'addKidCred', 'sensitiveCard', 'paperCard', 'paperPreviewBox']) {
+    const el = document.querySelector('#' + id);
+    if (el) el.hidden = true;
+  }
+  for (const id of ['reviewKid', 'grantKid']) {
+    const el = document.querySelector('#' + id);
+    if (el) el.innerHTML = '';
+  }
+  for (const id of ['oldConsolePw', 'newConsolePw', 'newKidName', 'newKidGrade', 'newKidPw',
+                    'aiModel', 'aiBaseUrl', 'aiKey']) {
+    const el = document.querySelector('#' + id);
+    if (el) el.value = '';
+  }
+  showGate();
+}
+
+/* ---------- 主界面 ---------- */
+
+async function boot() {
+  me = await api('/auth/me');
+  kids = await api('/children');
+  try {
+    family = await api('/families/me');
+  } catch (e) {
+    family = null;
+  }
+  await loadKids();
+  fillReviewKids();
+  fillGrantKids();
+
+  // 后台管理员（单家庭部署的家长）不显示授权页：六项权限已默认全权，页面只剩噪音
+  const isOwner = !!(family && family.is_console_owner);
+  document.querySelector('#tabGrants').hidden = isOwner;
+  document.querySelector('#tabModel').hidden = !isOwner;
+
+  document.querySelector('#meName').textContent = isOwner ? '家庭后台管理员' : (me.display_name || me.email);
+  document.querySelector('#familyName').textContent = family ? family.name : '（无法读取家庭）';
+  document.querySelector('#gateCard').hidden = true;
+  document.querySelector('#app').hidden = false;
+  switchTab('kids');
+}
+
+function switchTab(tab) {
+  for (const t of ['kids', 'paper', 'review', 'grants', 'model']) {
+    const view = document.querySelector('#view' + t[0].toUpperCase() + t.slice(1));
+    const btn = document.querySelector('#tab' + t[0].toUpperCase() + t.slice(1));
+    if (view) view.hidden = (t !== tab);
+    if (btn) btn.classList.toggle('on', t === tab);
+  }
+  if (tab === 'paper') loadPaperKids();
+  if (tab === 'review') loadPending();
+  if (tab === 'grants') loadGrants();
+  if (tab === 'model') loadAiSettings();
+}
+
+function loadPaperKids() {
+  const box = document.querySelector('#paperKidList');
+  if (!box) return;
+  box.innerHTML = kids.length ? kids.map(k => `
+    <div class="list-item row" style="border-bottom:1px solid var(--line)">
+      <div><div>${esc(k.display_name)}</div><div class="muted">${esc(k.grade || '没填年级')}</div></div>
+      <button class="small" style="flex:0 0 auto" onclick="goMakePaper('${k.id}')">出卷</button>
+    </div>`).join('')
+    : '<div class="empty">还没有孩子，先去「孩子」页添加。</div>';
+}
+
+function goMakePaper(id) {
+  switchTab('kids');
+  selectKid(id);
+  const card = document.querySelector('#paperCard');
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function loadKids() {
+  const box = document.querySelector('#kidList');
+  box.innerHTML = kids.length ? kids.map(k => `
+    <div class="list-item row" style="border-bottom:1px solid var(--line)">
+      <div><div>${esc(k.display_name)}</div><div class="muted">${esc(k.grade || '没填年级')} · ${esc(k.stage_label || '')}</div></div>
+      <button class="small ghost" style="flex:0 0 auto" onclick="selectKid('${k.id}')">管理</button>
+    </div>`).join('') : '<div class="empty">还没有孩子。下面添加一个。</div>';
+}
+
+function selectKid(id) {
+  currentKid = kids.find(k => k.id === id);
+  document.querySelector('#kidPanel').hidden = false;
+  document.querySelector('#kidPanelTitle').textContent = currentKid.display_name;
+  setMsg('#kidMsg', '');
+  // 摸底试卷跟着这个孩子走
+  document.querySelector('#paperCard').hidden = false;
+  setMsg('#paperMsg', '');
+  document.querySelector('#paperPreviewBox').hidden = true;
+  document.querySelector('#paperReportBox').hidden = true;
+  loadPapers().catch(e => setMsg('#paperMsg', e.message));
+  loadCooldown().catch(() => {});
+}
+
+/* ---------- 摸底试卷 ---------- */
+
+const PAPER_STATUS = { draft: '还没让他做', active: '正在让他做', archived: '已收起' };
+const PAPER_TARGET = { formal: '正式摸底', practice: '随堂练习', retest: '阶段复测' };
+const REVIEW_STATUS = { in_progress: '正在做', submitted: '已交卷', graded: '已出诊断', abandoned: '没做完' };
+
+async function purgePaper(id) {
+  if (!confirm('彻底删掉这份卷子？\n题目、孩子的作答和诊断都会被删除，不能恢复。\n（已经测出来的知识点掌握情况会保留）')) return;
+  try {
+    await api('/assessments/' + id + '/purge', { method: 'DELETE' });
+    setMsg('#paperMsg', '删掉了。', true);
+    await loadPapers();
+  } catch (e) {
+    setMsg('#paperMsg', e.message);
+  }
+}
+
+async function loadPapers() {
+  if (!currentKid) return;
+  papers = await api('/children/' + currentKid.id + '/assessments');
+  renderPapers();
+}
+
+function renderPapers() {
+  const box = document.querySelector('#paperList');
+  if (!papers.length) {
+    box.innerHTML = '<div class="empty">还没有卷子。选好科目点「生成一份」，要等二三十秒。</div>';
+    return;
+  }
+  box.innerHTML = papers.map(p => `
+    <div style="border-bottom:1px solid var(--line);padding:12px 0">
+      <div>${esc(p.title)}</div>
+      <div class="muted">${esc(p.subject)} · ${esc(p.grade || '没填年级')} · ${p.item_count} 题
+        · ${esc(PAPER_TARGET[p.target] || '正式摸底')} · ${esc(PAPER_STATUS[p.status] || p.status)}</div>
+      ${p.textbook || p.scope ? `<div class="muted">${esc(p.textbook || '')}${p.scope ? ' · ' + esc(p.scope) : ''}</div>` : ''}
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+        <button class="small" onclick="openReport('${p.id}')">看诊断</button>
+        <button class="small ghost" onclick="downloadPaper('${p.id}', 'html')">下载打印版</button>
+        <button class="small ${p.status === 'active' ? 'ghost' : ''}"
+                onclick="setPaperActive('${p.id}', '${p.status === 'active' ? 'false' : 'true'}')">${p.status === 'active' ? '先收起来' : '让他做'}</button>
+        <button class="small ghost" onclick="archivePaper('${p.id}')">收起</button>
+        <button class="small danger" onclick="purgePaper('${p.id}')">删除</button>
+      </div>
+    </div>`).join('');
+}
+
+async function generatePaper() {
+  if (!currentKid) return;
+  const subject = document.querySelector('#paperSubject').value.trim() || '综合';
+  const raw = parseInt(document.querySelector('#paperCount').value || '12', 10);
+  const count = Math.max(3, Math.min(20, isNaN(raw) ? 12 : raw));
+  const focus = document.querySelector('#paperFocus').value.trim();
+  const textbook = document.querySelector('#paperTextbook').value.trim();
+  const scope = document.querySelector('#paperScope').value.trim();
+  const target = document.querySelector('#paperTarget').value;
+  const btn = document.querySelector('#paperGenBtn');
+  btn.disabled = true;
+  setMsg('#paperMsg', '正在出卷 + 自检（超纲/答案错的题会被剔掉），大概三四十秒…');
+  try {
+    const paper = await api('/children/' + currentKid.id + '/assessments', {
+      method: 'POST',
+      body: JSON.stringify({ subject, item_count: count, focus: focus || null,
+                             textbook: textbook || null, scope: scope || null, target }),
+    });
+    const check = paper.selfcheck || {};
+    const dropped = (check.dropped || []).length;
+    setMsg('#paperMsg', '出好了：《' + paper.title + '》，可用 ' + paper.item_count + ' 题。'
+      + (dropped ? '自检剔掉了 ' + dropped + ' 道（超纲或答案有问题）。' : '自检没发现问题。')
+      + '先看过，再点「让他做」。', true);
+    showPreview(paper.content_md);
+    await loadPapers();
+  } catch (e) {
+    setMsg('#paperMsg', e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function previewPaper(id) {
+  try {
+    const paper = await api('/assessments/' + id);
+    showPreview(paper.content_md);
+  } catch (e) {
+    setMsg('#paperMsg', e.message);
+  }
+}
+
+function showPreview(text) {
+  const box = document.querySelector('#paperPreviewBox');
+  document.querySelector('#paperPreview').textContent = text || '';
+  box.hidden = false;
+  box.open = true;
+}
+
+async function setPaperActive(id, active) {
+  const want = active === true || active === 'true';
+  try {
+    await api('/assessments/' + id + '/activate',
+              { method: 'POST', body: JSON.stringify({ active: want }) });
+    setMsg('#paperMsg', want
+      ? '已经让孩子看到这份卷子了：他问的时候助理会一题一题带他做。'
+      : '先收起来了：孩子那边不会再提这张卷子，下载还留着。', true);
+    await loadPapers();
+  } catch (e) {
+    setMsg('#paperMsg', e.message);
+  }
+}
+
+async function archivePaper(id) {
+  if (!confirm('收起这份卷子？孩子那边会看不到，但数据和诊断都留着，随时能看回来。')) return;
+  try {
+    await api('/assessments/' + id, { method: 'DELETE' });
+    setMsg('#paperMsg', '收起来了（可以再点「看正文」看回来）。', true);
+    await loadPapers();
+  } catch (e) {
+    setMsg('#paperMsg', e.message);
+  }
+}
+
+// 下载要带令牌，普通链接带不上；拿到文件流再交给浏览器存盘。
+async function downloadPaper(id, format) {
+  const fmt = format === 'md' ? 'md' : 'html';
+  try {
+    const paper = await api('/assessments/' + id);
+    const headers = { Authorization: 'Bearer ' + token };
+    if (family && family.id) headers['X-Family-Id'] = family.id;
+    const res = await fetch('/api/v1/assessments/' + id + '/download?format=' + fmt, { headers });
+    if (!res.ok) throw new Error('下载失败：HTTP ' + res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = '摸底卷-' + paper.subject + '-' + (paper.grade || '未填年级') + '.' + fmt;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMsg('#paperMsg', fmt === 'html'
+      ? '已下载打印版：双击用浏览器打开，Ctrl+P 直接打印。'
+      : '已下载 .md：可以用记事本打开或再编辑。', true);
+  } catch (e) {
+    setMsg('#paperMsg', e.message);
+  }
+}
+
+/* ---------- 诊断报告（家长看结论，不看阅卷工作台） ---------- */
+
+async function loadCooldown() {
+  if (!currentKid) return;
+  const data = await api('/children/' + currentKid.id + '/assessment-settings');
+  document.querySelector('#paperCooldown').value = data.cooldown_days;
+}
+
+async function saveCooldown() {
+  if (!currentKid) return;
+  const raw = parseInt(document.querySelector('#paperCooldown').value, 10);
+  const days = Math.max(0, Math.min(365, isNaN(raw) ? 30 : raw));
+  try {
+    const data = await api('/children/' + currentKid.id + '/assessment-settings', {
+      method: 'PUT', body: JSON.stringify({ cooldown_days: days }),
+    });
+    setMsg('#paperSetMsg', days === 0 ? '改好了：以后正式摸底不设冷却。'
+      : '改好了：同一科目 ' + data.cooldown_days + ' 天一次正式摸底。', true);
+  } catch (e) {
+    setMsg('#paperSetMsg', e.message);
+  }
+}
+
+async function openReport(id) {
+  const box = document.querySelector('#paperReportBox');
+  box.hidden = false;
+  box.innerHTML = '<div class="muted">正在取诊断…</div>';
+  try {
+    const attempts = await api('/children/' + currentKid.id + '/assessments/' + id + '/attempts');
+    if (!attempts.length) {
+      box.innerHTML = '<div class="empty">这一份还没有人做。点「让他做」，孩子端会多出一个「开始摸底」的入口。</div>';
+      return;
+    }
+    const graded = attempts.find(a => a.status === 'graded');
+    box.innerHTML = '<h3 style="margin:0 0 8px">这一份做过 ' + attempts.length + ' 轮</h3>'
+      + attempts.map(a => `<div class="row" style="margin:6px 0">
+          <div style="flex:1">${esc(a.started_at.slice(0, 10))} · ${esc(REVIEW_STATUS[a.status] || a.status)}
+            · ${esc(PAPER_TARGET[a.kind] || '正式摸底')}${a.status === 'graded' ? ' · 会 ' + a.correct + ' / 要练 ' + a.incorrect + ' / 拿不准 ' + a.uncertain : ''}</div>
+          ${a.status === 'graded' || a.status === 'in_progress'
+            ? `<button class="small ghost" style="flex:0 0 auto" onclick="showReport('${a.id}')">看诊断</button>` : ''}
+        </div>`).join('')
+      + (graded ? '' : '<div class="muted">还没交卷，交卷后这里会出诊断。</div>')
+      + '<div id="paperReportDetail" style="margin-top:10px"></div>';
+    if (graded) showReport(graded.id);
+  } catch (e) {
+    box.innerHTML = '<div class="muted">' + esc(e.message) + '</div>';
+  }
+}
+
+function reportItem(row) {
+  // 对的题：压成一行灰字，不占地方（家长要看的是哪儿不行）
+  if (row.verdict === 'correct') {
+    return `<div style="padding:6px 0;border-bottom:1px solid var(--line)" class="muted">
+      第 ${row.no} 题 · ${esc(row.point || '')} · 对　${esc(row.child_answer || '')}</div>`;
+  }
+  if (!row.needs_review) {
+    // 错的题：整行加粗 + 红框，一眼能看见
+    return `<div style="padding:10px 12px;margin:8px 0;border:1.5px solid #e0b4b4;border-left:4px solid #c0392b;background:#fff5f5;border-radius:10px">
+      <div style="font-weight:700;font-size:16px">第 ${row.no} 题 · ${esc(row.point || '')} · ${row.verdict === 'skipped' ? '没作答' : row.verdict === 'uncertain' ? '拿不准' : '错了'}</div>
+      <div style="margin-top:4px"><b>孩子写：</b>${esc(row.child_answer || '（空）')}</div>
+      <div><b>标准答案：</b>${esc(row.key || row.answer || '')}</div>
+      ${row.explanation && row.explanation !== row.key
+        ? `<div style="margin-top:4px"><b>讲解：</b>${esc(row.explanation)}</div>` : ''}
+      ${(row.rubric || []).length
+        ? `<div style="margin-top:4px"><b>评分点：</b>${row.rubric.map(x => '<div class="muted">· ' + esc(x) + '</div>').join('')}</div>` : ''}
+      ${row.error_type || row.reason ? `<div style="margin-top:4px">${esc(row.error_type || '')}${row.reason ? ' · ' + esc(row.reason) : ''}</div>` : ''}
+    </div>`;
+  }
+  return `<div style="padding:10px 0;border-bottom:1px solid var(--line);background:#fffbe6">
+    <div><b>待确认</b> · 第 ${row.no} 题 · ${esc(row.point || '')}</div>
+    <div class="muted">${esc(row.stem)}</div>
+    <div class="muted">孩子写：${esc(row.child_answer || '（空）')}　标准答案：${esc(row.key || '')}</div>
+    ${row.explanation && row.explanation !== row.key
+      ? `<div class="muted" style="margin-top:4px"><b>讲解：</b>${esc(row.explanation)}</div>` : ''}
+    ${(row.rubric || []).length
+      ? `<div class="muted" style="margin-top:4px"><b>评分点：</b>${row.rubric.map(x => '· ' + esc(x)).join('；')}</div>` : ''}
+    <div class="muted">${esc(row.reason || '')}</div>
+    <div class="row" style="margin-top:6px">
+      <button class="small" style="flex:0 0 auto" onclick="reviewAnswer('${row.attempt_id}', ${row.no}, 'correct')">算对</button>
+      <button class="small danger" style="flex:0 0 auto" onclick="reviewAnswer('${row.attempt_id}', ${row.no}, 'incorrect')">算错</button>
+    </div>
+  </div>`;
+}
+
+async function showReport(attemptId) {
+  const box = document.querySelector('#paperReportDetail');
+  box.innerHTML = '<div class="muted">正在取报告…</div>';
+  try {
+    const data = await api('/attempts/' + attemptId + '/report');
+    if (!data.graded) {
+      box.innerHTML = '<div class="muted">还没交卷：答了 ' + data.attempt.answered_count + ' 题，'
+        + '孩子退出后还能接着做。</div>';
+      return;
+    }
+    const rep = data.report || {};
+    const counts = rep.counts || {};
+    const rows = (data.items || []).map(r => Object.assign({ attempt_id: attemptId }, r));
+    box.innerHTML = `
+      <div style="margin-top:6px"><b>${esc(data.assessment.title)}</b>
+        <span class="muted">${esc(data.assessment.textbook || '')}${data.assessment.scope ? ' · ' + esc(data.assessment.scope) : ''}</span></div>
+      <div class="muted" style="margin:6px 0">会 ${counts.correct || 0} 题 · 要练 ${counts.incorrect || 0} 题
+        · 没作答 ${counts.skipped || 0} 题 · 拿不准 ${counts.uncertain || 0} 题${data.attempt.force_reason ? ' · 这轮提前开：' + esc(data.attempt.force_reason) : ''}</div>
+      ${(rep.unanswered || []).length ? '<div class="muted" style="margin:4px 0;color:#a35">没作答：' +
+        rep.unanswered.map(u => '第 ' + u.no + ' 题').join('、') + '（逐题对照里有题干和标准答案）</div>' : ''}
+      ${(rep.weak_points || []).length ? '<h3 style="margin:10px 0 4px">还要练</h3>' + rep.weak_points.map(w =>
+        `<div class="muted">· ${esc(w.point)}（${esc(w.error_type)}，${w.count} 题）${w.samples && w.samples.length ? '：' + esc(w.samples[0]) : ''}</div>`).join('') : ''}
+      ${(rep.solid_points || []).length ? '<h3 style="margin:10px 0 4px">这次站住了</h3>' + rep.solid_points.map(s =>
+        `<div class="muted">· ${esc(s.point)}（对 ${s.count} 题）</div>`).join('') : ''}
+      <h3 style="margin:10px 0 4px">接下来怎么带</h3>
+      ${(rep.next_steps || []).map(s => `<div class="muted">· ${esc(s)}</div>`).join('')}
+      {/* 候选记忆不放在诊断页：诊断是给家长看的结论，审核去「记忆审核」 */}
+      <h3 style="margin:10px 0 4px">逐题对照</h3>
+      ${rows.map(reportItem).join('') || '<div class="muted">没有记录</div>'}
+      ${Object.keys(data.assessment.selfcheck || {}).length
+        ? `<div class="muted" style="margin-top:8px">自检记录：${esc(JSON.stringify(data.assessment.selfcheck))}</div>`
+        : ''}`;
+  } catch (e) {
+    box.innerHTML = '<div class="muted">' + esc(e.message) + '</div>';
+  }
+}
+
+async function reviewAnswer(attemptId, no, verdict) {
+  try {
+    await api('/attempts/' + attemptId + '/answers/' + no + '/review', {
+      method: 'POST', body: JSON.stringify({ verdict }),
+    });
+    await showReport(attemptId);
+  } catch (e) {
+    setMsg('#paperMsg', e.message);
+  }
+}
+
+async function reviewExamMemory(attemptId, memoryId, decision) {
+  try {
+    await api('/attempts/' + attemptId + '/memory-proposals/' + memoryId + '/review', {
+      method: 'POST', body: JSON.stringify({ decision }),
+    });
+    await showReport(attemptId);
+  } catch (e) {
+    setMsg('#paperMsg', e.message);
+  }
+}
+
+/* ---------- 添加孩子 ---------- */
+
+function kidLoginFor(name) {
+  // 和后端 _slugify_username 保持一致：只留字母数字和 -_，中文保留
+  const keep = Array.from(name.trim()).filter(ch => /[\p{L}\p{N}\-_]/u.test(ch)).join('');
+  return (keep || 'kid') + '@kid.local';
+}
+
+async function addChild() {
+  setMsg('#addKidMsg', '');
+  document.querySelector('#addKidCred').hidden = true;
+  const name = document.querySelector('#newKidName').value.trim();
+  const grade = document.querySelector('#newKidGrade').value.trim();
+  const pw = document.querySelector('#newKidPw').value;
+  if (!name) { setMsg('#addKidMsg', '先填名字'); return; }
+  if (pw && pw.length < 6) { setMsg('#addKidMsg', '孩子密码至少 6 位，或者留空用默认密码'); return; }
+  const body = { display_name: name };
+  if (grade) body.grade = grade;
+  if (pw) { body.child_email = kidLoginFor(name); body.child_password = pw; }
+  try {
+    const kid = await api('/children', { method: 'POST', body: JSON.stringify(body) });
+    document.querySelector('#newKidName').value = '';
+    document.querySelector('#newKidGrade').value = '';
+    document.querySelector('#newKidPw').value = '';
+    const cred = document.querySelector('#addKidCred');
+    cred.hidden = false;
+    cred.innerHTML = `已添加 <b>${esc(kid.display_name)}</b><br>孩子登录名：<b>${esc(kid.child_login || '')}</b><br>` +
+      (kid.child_initial_password
+        ? `初始密码：<b>${esc(kid.child_initial_password)}</b>（建议让孩子登录后自己改掉）`
+        : '密码：你刚才设置的那个');
+    setMsg('#addKidMsg', '添加成功', true);
+    kids = await api('/children');
+    await loadKids();
+    fillReviewKids();
+    fillGrantKids();
+  } catch (e) { setMsg('#addKidMsg', e.message); }
+}
+
+/* ---------- 孩子账号 ---------- */
+
+function resetChildPwd() {
+  if (!currentKid) return;
+  const pwd = prompt('给 ' + currentKid.display_name + ' 设置新密码（至少 6 位）：');
+  if (!pwd) return;
+  api(`/children/${currentKid.id}/account/password`, { method: 'POST', body: JSON.stringify({ password: pwd }) })
+    .then(() => setMsg('#kidMsg', '密码已重置', true), e => setMsg('#kidMsg', e.message));
+}
+
+function setChildActive(active) {
+  if (!currentKid) return;
+  const label = active ? '恢复' : '暂停';
+  if (!confirm(`确定${label} ${currentKid.display_name} 的登录吗？不会删掉任何记录。`)) return;
+  api(`/children/${currentKid.id}/account/status`, { method: 'POST', body: JSON.stringify({ active }) })
+    .then(() => setMsg('#kidMsg', active ? '账号已恢复' : '账号已暂停', true),
+          e => setMsg('#kidMsg', e.message));
+}
+
+/* ---------- 改后台密码 ---------- */
+
+async function changeConsolePassword() {
+  setMsg('#consolePwMsg', '');
+  const oldPw = document.querySelector('#oldConsolePw').value;
+  const newPw = document.querySelector('#newConsolePw').value;
+  if (!oldPw || !newPw) { setMsg('#consolePwMsg', '两个都要填'); return; }
+  if (newPw.length < 12) { setMsg('#consolePwMsg', '新密码至少 12 位'); return; }
+  try {
+    await api('/auth/console/change-password', {
+      method: 'POST', body: JSON.stringify({ old_password: oldPw, new_password: newPw })
+    });
+    alert('后台密码改好了，请用新密码重新进入。');
+    logout();
+  } catch (e) { setMsg('#consolePwMsg', e.message); }
+}
+
+/* ---------- 记忆审核 ---------- */
+
+function fillReviewKids() {
+  const sel = document.querySelector('#reviewKid');
+  sel.innerHTML = kids.map(k => `<option value="${k.id}">${esc(k.display_name)}</option>`).join('');
+}
+
+async function loadPending() {
+  const kidId = document.querySelector('#reviewKid').value;
+  if (!kidId) { document.querySelector('#pendingList').innerHTML = '<div class="empty">先添加一个孩子。</div>'; return; }
+  try {
+    const list = await api(`/children/${kidId}/memories?status=pending`);
+    document.querySelector('#pendingList').innerHTML = list.length ? list.map(m => `
+      <div class="mem">
+        <div><span class="badge">${esc(m.category)}</span> ${esc(m.content)}</div>
+        <div class="quote">${m.source_type === 'assessment' ? '摸底依据' : '孩子原话'}：${esc(m.source_quote)}</div>
+        <div class="muted">来源日期：${esc(m.source_date || '')}${m.source_type === 'assessment' ? ' · 来自一次摸底' : ''}</div>
+        <div class="row" style="margin-top:8px">
+          <button class="small" onclick="review('${m.id}','accept','${m.source_attempt_id || ''}')">记住它</button>
+          <button class="small danger" onclick="review('${m.id}','reject','${m.source_attempt_id || ''}')">不要记</button>
+        </div>
+      </div>`).join('') : '<div class="empty">没有待审核的记忆。</div>';
+  } catch (e) {
+    document.querySelector('#pendingList').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+async function review(id, decision, attemptId) {
+  try {
+    if (attemptId) {
+      await api(`/attempts/${attemptId}/memory-proposals/${id}/review`, {
+        method: 'POST', body: JSON.stringify({ decision }) });
+    } else {
+      await api(`/memories/${id}/review`, { method: 'POST', body: JSON.stringify({ decision }) });
+    }
+    await loadPending();
+  } catch (e) { alert(e.message); }
+}
+
+/* ---------- 授权页（仅非后台管理员的旧账号可见）---------- */
+
+function fillGrantKids() {
+  const sel = document.querySelector('#grantKid');
+  if (!sel) return;
+  sel.innerHTML = kids.map(k => `<option value="${k.id}">${esc(k.display_name)}</option>`).join('');
+}
+
+async function loadGrants() {
+  const kidId = document.querySelector('#grantKid').value;
+  if (!kidId) { document.querySelector('#grantTable').innerHTML = '<div class="empty">先添加一个孩子。</div>'; return; }
+  try {
+    const data = await api(`/children/${kidId}/permissions`);
+    const rows = data.members.map(m => `
+      <tr>
+        <td>${esc(m.display_name)}<div class="muted">${esc(ROLE_LABEL[m.role] || m.role)}</div></td>
+        ${PERMS.map(([key]) => {
+          const on = (m.permissions || []).includes(key);
+          const blocked = m.role === 'child' && ['manage_profile', 'manage_permissions', 'review_memory'].includes(key);
+          return `<td><input type="checkbox" ${on ? 'checked' : ''} ${blocked ? 'disabled title="孩子账号不能持有管理或审核权限"' : ''}
+            onchange="togglePerm('${kidId}','${m.user_id}','${key}',this.checked)"></td>`;
+        }).join('')}
+      </tr>`).join('');
+    document.querySelector('#grantTable').innerHTML = `
+      <table>
+        <thead><tr><th>成员</th>${PERMS.map(([, label]) => `<th>${label}</th>`).join('')}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  } catch (e) {
+    document.querySelector('#grantTable').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+  await loadSensitive(kidId);
+}
+
+async function togglePerm(kidId, userId, permission, granted) {
+  setMsg('#grantMsg', '');
+  try {
+    const body = { user_id: userId, permission, granted };
+    if (granted && SENSITIVE.has(permission) && userId === me.id) {
+      const reason = prompt('给自己授予「' + permission + '」需要写明理由（至少 5 个字）：');
+      if (!reason || reason.trim().length < 5) { await loadGrants(); setMsg('#grantMsg', '已取消：理由太短'); return; }
+      body.confirm_self_grant = true;
+      body.reason = reason.trim();
+    }
+    await api(`/children/${kidId}/permissions`, { method: 'POST', body: JSON.stringify(body) });
+    setMsg('#grantMsg', '已保存', true);
+    await loadGrants();
+  } catch (e) { setMsg('#grantMsg', e.message); await loadGrants(); }
+}
+
+async function loadSensitive(kidId) {
+  try {
+    const data = await api(`/children/${kidId}/sensitive-permissions`);
+    document.querySelector('#sensitiveList').innerHTML = data.items.length
+      ? data.items.map(i => `<div class="list-item"><div>${esc(i.display_name)}
+          <div class="muted">${esc(i.label)} · 由 ${esc(i.granted_by_display_name || '系统')} 批准 · ${esc((i.granted_at || '').slice(0, 10))}${i.reason ? ' · ' + esc(i.reason) : ''}</div></div><span class="badge">有效</span></div>`).join('')
+      : '<div class="empty">没有敏感授权（需要 review_memory 才能查看）。</div>';
+  } catch (e) {
+    document.querySelector('#sensitiveList').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+/* ---------- 模型与密钥（batch 40）---------- */
+let aiState = null;
+
+async function loadAiSettings() {
+  setMsg('#aiMsg', '');
+  try {
+    aiState = await api('/auth/console/ai-settings');
+    document.querySelector('#aiProvider').value = aiState.provider || 'ark';
+    document.querySelector('#aiModel').value = aiState.model || '';
+    document.querySelector('#aiBaseUrl').value = aiState.base_url || '';
+    document.querySelector('#aiKey').value = '';
+    document.querySelector('#aiKey').placeholder =
+      aiState.has_key ? ('当前：' + aiState.key_masked) : '还没设置密钥';
+    document.querySelector('#aiModelChips').innerHTML =
+      (aiState.suggested_models || []).map(m =>
+        `<button type="button" onclick="pickModel('${esc(m)}')">${esc(m)}</button>`).join('');
+    const when = aiState.updated_at
+      ? (' · 最近修改：' + String(aiState.updated_at).slice(0, 16).replace('T', ' ')) : '';
+    document.querySelector('#aiMeta').textContent =
+      '来源：' + (aiState.source === 'database' ? '后台设置（数据库）' : '.env 默认值') + when;
+  } catch (e) {
+    setMsg('#aiMsg', e.message, false);
+  }
+}
+
+function _aiFormBody() {
+  return {
+    provider: document.querySelector('#aiProvider').value,
+    model: document.querySelector('#aiModel').value.trim(),
+    base_url: document.querySelector('#aiBaseUrl').value.trim() || null,
+    api_key: document.querySelector('#aiKey').value || null,
+  };
+}
+
+const PROVIDER_DEFAULTS = {
+  ark: { base: 'https://ark.cn-beijing.volces.com/api/plan/v3', model: 'ark-code-latest' },
+  deepseek: { base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+};
+
+function onProviderChange() {
+  const p = document.querySelector('#aiProvider').value;
+  const d = PROVIDER_DEFAULTS[p] || {};
+  const base = document.querySelector('#aiBaseUrl');
+  const model = document.querySelector('#aiModel');
+  if (d.base) base.value = d.base;
+  if (d.model) model.value = d.model;
+  setMsg('#aiMsg', '已填入 ' + (p === 'deepseek' ? 'DeepSeek' : '火山方舟') + ' 的默认地址，密钥换成对应的再保存', true);
+}
+
+function pickModel(m) {
+  document.querySelector('#aiModel').value = m;
+  setMsg('#aiMsg', '');
+}
+
+async function saveAiSettings() {
+  setMsg('#aiMsg', '');
+  const body = _aiFormBody();
+  if (!body.model) { setMsg('#aiMsg', '先填模型名', false); return; }
+  try {
+    await api('/auth/console/ai-settings', { method: 'PUT', body: JSON.stringify(body) });
+    setMsg('#aiMsg', '已保存，下一条消息就用新配置', true);
+    await loadAiSettings();
+  } catch (e) {
+    setMsg('#aiMsg', e.message, false);
+  }
+}
+
+async function testAiSettings() {
+  setMsg('#aiMsg', '正在连模型…', true);
+  try {
+    const r = await api('/auth/console/ai-settings/test', {
+      method: 'POST', body: JSON.stringify(_aiFormBody()),
+    });
+    setMsg('#aiMsg', r.ok ? ('连上了（' + (r.model || '') + '）') : ('连不上：' + r.message), r.ok);
+  } catch (e) {
+    setMsg('#aiMsg', e.message, false);
+  }
+}
+
+/* ---------- 启动 ---------- */
+
+if (token) {
+  boot().catch(() => { token = ''; sessionStorage.removeItem('pc_parent_token'); showGate(); });
+} else {
+  showGate();
+}
+</script>
+</body>
+</html>

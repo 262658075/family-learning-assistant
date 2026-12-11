@@ -1,0 +1,1204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>学习助理</title>
+<link rel="stylesheet" href="/static/companion.css">
+<style>
+  /* 页面级补充：共享样式表按 body.page-child 作用域管不到 html 这一层 */
+  html { height: 100%; height: var(--app-h, 100dvh); }
+</style>
+</head>
+<body class="page-child">
+
+<!-- 登录 -->
+<div id="loginWrap">
+  <div id="loginCard">
+    <h1>学习助理</h1>
+    <p>你的聊天默认只有你能看。家人如果被授予查看权限，你可以在「隐私」里看到是谁。</p>
+    <form id="loginForm" onsubmit="event.preventDefault();login();">
+      <label for="email">名字</label>
+      <input id="email" name="username" type="text" autocomplete="username"
+             autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="你的名字">
+      <label for="password">密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password"
+             placeholder="你的密码">
+      <div style="margin-top:18px"><button class="btn" type="submit">登录</button></div>
+    </form>
+    <div id="loginErr" class="err"></div>
+  </div>
+</div>
+
+<!-- 主界面 -->
+<div id="app" hidden>
+  <header class="top">
+    <button class="icon-btn" onclick="toggleDrawer(true)" aria-label="对话列表">☰</button>
+    <div class="title">
+      <b id="childName">—</b>
+      <span id="meName"></span>
+    </div>
+    <button class="icon-btn" onclick="toggleSpeakOn()" id="speakToggle" aria-label="自动朗读" title="自动朗读">🔈</button>
+    <button class="icon-btn" id="examEntry" onclick="openExam()" aria-label="摸底" title="做摸底">📝</button>
+    <button class="icon-btn" onclick="toggleMenu()" aria-label="我的">👤</button>
+  </header>
+
+  <main id="messages"></main>
+
+  <footer class="composer">
+    <button class="icon-btn" onclick="newConversation()" aria-label="新对话"
+            style="flex:0 0 64px;height:72px;font-size:34px">＋</button>
+    <input id="say" placeholder="问点什么…" autocomplete="off"
+           onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();send()}">
+    <button id="duplexBtn" title="连续对话（说完自动发）">🎧</button>
+    <button id="sendBtn" onclick="send()">发送</button>
+  </footer>
+  <div id="chatErr" class="err"></div>
+</div>
+
+<!-- 抽屉 -->
+<div id="scrim" onclick="toggleDrawer(false)"></div>
+<aside id="drawer">
+  <div class="dh"><b>我的对话</b></div>
+  <div id="convList"></div>
+</aside>
+
+<!-- 菜单 -->
+<div id="menu">
+  <button onclick="openPage('name')">名字与称呼</button>
+  <button onclick="openPage('memory')">我的记忆</button>
+  <button onclick="openPage('privacy')">隐私与授权</button>
+  <button onclick="openPage('password')">改密码</button>
+  <button onclick="logout()">退出登录</button>
+</div>
+
+<!-- 设置页（记忆 / 隐私） -->
+<div id="page">
+  <header>
+    <button class="icon-btn" onclick="closePage()" aria-label="返回">←</button>
+    <b id="pageTitle">—</b>
+  </header>
+  <div id="pageBody"></div>
+</div>
+
+<script src="/static/voice.js?v=20261209-1235"></script>
+<script src="/static/audio-player.js?v=20261209-1235"></script>
+<script>
+const APP_VERSION = '2026-12-10-1635';
+let token = sessionStorage.getItem('pc_kid_token') || '';
+let childId = sessionStorage.getItem('pc_kid_child') || '';
+let convId = '';
+let sending = false;
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+function showErr(id, msg) { const el = document.querySelector(id); if (el) el.textContent = msg || ''; }
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+  if (opts.body && typeof opts.body === 'string') headers['Content-Type'] = 'application/json';
+  const r = await fetch('/api/v1' + path, Object.assign({}, opts, { headers }));
+  // 只有「已登录状态下被拒」才踢回登录页；登录接口自己的 401 要留给表单显示
+  if (r.status === 401 && token && !path.startsWith('/auth/login')) {
+    token = ''; sessionStorage.removeItem('pc_kid_token');
+    showErr('#loginErr', '登录已过期，请重新登录');
+    document.querySelector('#loginWrap').hidden = false;
+    document.querySelector('#app').hidden = true;
+    return new Promise(() => {});       // 停在这里，不再往下抛
+  }
+  if (!r.ok) {
+    let msg = '请求失败（' + r.status + '）';
+    try { const j = await r.json(); if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch (e) {}
+    throw new Error(msg);
+  }
+  return r.status === 204 ? null : r.json();
+}
+
+async function login() {
+  showErr('#loginErr', '');
+  const email = document.querySelector('#email').value.trim();
+  const password = document.querySelector('#password').value;
+  if (!email || !password) { showErr('#loginErr', '名字和密码都要填'); return; }
+  try {
+    const data = await api('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+    token = data.access_token;
+    sessionStorage.setItem('pc_kid_token', token);
+    showErr('#loginErr', '');
+    await boot();
+  } catch (e) {
+    showErr('#loginErr', '登录失败：' + e.message);
+    document.querySelector('#loginWrap').hidden = false;
+    document.querySelector('#app').hidden = true;
+  }
+}
+
+function logout() {
+  if (!confirm('确定要退出登录吗？下次要重新输名字和密码。')) return;
+  token = ''; childId = ''; convId = '';
+  sessionStorage.removeItem('pc_kid_token');
+  sessionStorage.removeItem('pc_kid_child');
+  location.reload();
+}
+
+function toggleDrawer(on) {
+  document.querySelector('#drawer').classList.toggle('on', on);
+  document.querySelector('#scrim').classList.toggle('on', on);
+  if (on) loadConversations();
+}
+// 手机软键盘弹出时，把页面高度收缩到真正的可视区（iOS 上 fixed 不会自动缩）
+(function trackViewport() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const apply = () => {
+    document.documentElement.style.setProperty('--app-h', vv.height + 'px');
+  };
+  vv.addEventListener('resize', apply);
+  vv.addEventListener('scroll', apply);
+  apply();
+})();
+
+// 自动朗读默认开：孩子端是语音优先的产品，让人去找右上角那个 🔈 本身就不对。
+// 只有他明确关过（存了 '0'）才保持关闭。
+let autoSpeak = sessionStorage.getItem('pc_kid_autospeak') !== '0';
+function toggleSpeakOn() {
+  if (autoSpeak) stopSpeaking();   // 关掉自动朗读，顺便闭嘴
+
+  autoSpeak = !autoSpeak;
+  if (autoSpeak) audioPlayer.unlock();   // 借这次点击解锁（手机浏览器只认用户手势）
+  sessionStorage.setItem('pc_kid_autospeak', autoSpeak ? '1' : '0');
+  const b = document.querySelector('#speakToggle');
+  if (b) b.textContent = autoSpeak ? '🔊' : '🔈';
+  showErr('#chatErr', autoSpeak ? '自动朗读已开：助理回的话会自动念出来' : '自动朗读已关');
+  if (!autoSpeak && window.speechSynthesis) speechSynthesis.cancel();
+}
+function toggleMenu() {
+  document.querySelector('#menu').classList.toggle('on');
+}
+
+async function boot() {
+  if (!token) return;
+  const me = await api('/auth/me');
+  const kids = await api('/children');
+  const kid = kids.find(k => k.id === childId) || kids[0];
+  if (!kid) {
+    showErr('#loginErr', '这个账号还没有孩子档案，请让家长先创建。');
+    document.querySelector('#loginWrap').hidden = false;
+    document.querySelector('#app').hidden = true;
+    return;
+  }
+  childId = kid.id;
+  sessionStorage.setItem('pc_kid_child', childId);
+  document.querySelector('#childName').textContent = kid.display_name;
+  // 孩子端标题已经显示名字了，副标题只在不一样时才显示（否则会出现两行同一个名字）
+  const meLabel = me.display_name || me.email;
+  document.querySelector('#meName').textContent = (meLabel === kid.display_name) ? '' : meLabel;
+
+  bindDuplex();
+  document.querySelector('#loginWrap').hidden = true;
+  document.querySelector('#app').hidden = false;
+  // 设置页底部显示版本，方便确认手机是不是加载到新版
+  const ver = document.querySelector('#meName');
+  if (ver) ver.title = '版本 ' + APP_VERSION;
+  const sb = document.querySelector('#speakToggle');
+  if (sb) sb.textContent = autoSpeak ? '🔊' : '🔈';
+
+  // 子请求失败不能让整个登录卡死：先进界面，再提示缺什么权限
+  try {
+    await loadConversations();
+    const convs = await api(`/children/${childId}/conversations`);
+    if (convs.length) { await openConversation(convs[0].id); }
+    else { renderHello(); }
+  } catch (e) {
+    renderHello();
+    showErr('#chatErr', '这个账号还不能聊天：' + e.message);
+  }
+  loadExamEntry();
+}
+
+function renderHello() {
+  const box = document.querySelector('#messages');
+  box.innerHTML = `
+    <div class="hello">
+      <h2>你好，我是你的学习助理</h2>
+      <p>今天想学点什么？直接说就行。</p>
+      <div class="chips">
+        <button onclick="quick('帮我讲讲今天的数学错题')">数学错题</button>
+        <button onclick="quick('陪我练几句英语口语')">英语口语</button>
+        <button onclick="quick('今天复习什么比较好')">今日复习</button>
+      </div>
+    </div>`;
+}
+function quick(text) {
+  document.querySelector('#say').value = text;
+  send();
+}
+
+async function loadConversations() {
+  if (!childId) return;
+  const list = await api(`/children/${childId}/conversations`);
+  const el = document.querySelector('#convList');
+  el.innerHTML = list.length ? list.map(c => `
+    <div class="conv${c.id === convId ? ' on' : ''}" onclick="openConversation('${c.id}')">
+      <b>${esc(c.title || '新对话')}</b>
+      <span>${esc((c.created_at || '').slice(0, 16).replace('T', ' '))}</span>
+    </div>`).join('') : '<div class="empty">还没有对话，右边 ＋ 开一个。</div>';
+}
+
+async function newConversation() {
+  showErr('#chatErr', '');
+  if (!childId) { showErr('#chatErr', '还没有孩子档案'); return; }
+  const c = await api(`/children/${childId}/conversations`, { method: 'POST', body: JSON.stringify({}) });
+  convId = c.id;
+  const box = document.querySelector('#messages');
+  box.innerHTML = '<div class="item" style="text-align:center;color:#6b7280">新对话开始了，之前的对话还在左边 ☰ 里。</div>';
+  toggleDrawer(false);
+  await loadConversations();
+  document.querySelector('#say').focus();
+}
+
+async function openConversation(id) {
+  convId = id;
+  toggleDrawer(false);
+  await loadMessages();
+  await loadConversations();
+}
+
+async function loadMessages() {
+  if (!convId) return;
+  const msgs = await api(`/conversations/${convId}/messages`);
+  const box = document.querySelector('#messages');
+  box.innerHTML = msgs.length ? msgs.map(m => `
+    <div class="msg ${m.role === 'user' ? 'user' : 'assistant'}" data-text="${esc(m.content)}">${esc(m.content)}${
+      m.role === 'assistant'
+        ? '<span class="ai-tag">AI 生成</span><button class="speak-btn" onclick="speak(this)">🔊 朗读</button>'
+        : ''}</div>`).join('')
+    : '';
+  box.scrollTop = box.scrollHeight;
+}
+
+/* ---------- 朗读：长回复只念前三句（省额度也省时间） ---------- */
+function speakText(raw) {
+  const text = (raw || '').trim();
+  if (!text) return '';
+  return text.length <= 120 ? text : text.slice(0, 120);
+}
+
+/* ---------- 朗读：分段合成 + 有序播放队列 + 可打断 ---------- */
+
+// 每次朗读开一个「场次」；数字一变，旧队列里未播的一律作废
+let speakTask = 0;
+const audioPlayer = new (window.AudioPlayer || function () {
+  // 老浏览器没有 AudioPlayer 时给个空壳，宁可没声也不报错
+  return {
+    unlock() {}, stop() { return 0; }, beginTurn() { return 0; },
+    enqueue: async () => false, waitUntilIdle: async () => false,
+    play: async () => false, suspend() {}, resume() {}, dispose() {},
+    stats: { segments: 0, underruns: 0, gapMs: 0 },
+  };
+})();
+
+// 手机浏览器要求「用户手势」才能出声：第一次触摸就把 AudioContext 解开
+document.addEventListener('pointerdown', function unlockOnce() {
+  audioPlayer.unlock();
+  document.removeEventListener('pointerdown', unlockOnce);
+}, { once: true });
+let currentAudio = null;
+
+/** 让当前朗读立刻停下（孩子插话 / 发新消息 / 关自动朗读）。 */
+function stopSpeaking() {
+  speakTask += 1;
+  audioPlayer.stop();                                // 停掉所有在播的 source + 清空队列
+  if (ttsAbort) {                                    // 还没取回来的段，直接掐断
+    try { ttsAbort.abort(); } catch (e) {}
+    ttsAbort = null;
+  }
+  if (ttsTaskId) {                                   // 告诉服务端这个任务作废，后面的段不再合成
+    const dead = ttsTaskId;
+    ttsTaskId = null;
+    fetch(`/api/v1/children/${childId}/tts-tasks/${dead}`, {
+      method: 'DELETE', headers: { Authorization: 'Bearer ' + token },
+    }).catch(() => {});
+  }
+  try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {}
+}
+
+/* ---------- 朗读：分段合成（首段优先）+ Web Audio 队列 ---------- */
+
+// 朗读失败必须说出来。以前这里全是 .catch(() => {})，旧播放器缺方法时
+// 整条链路静默死掉，孩子只看到字、家长只看到「没声」——今天就是这么被坑的。
+function speakFail(e) {
+  const msg = (e && e.message) ? e.message : String(e);
+  console.warn('朗读失败：', e);
+  showErr('#chatErr', '朗读没出声：' + msg);
+}
+
+// 分段是默认；`?speakmode=whole` 或 sessionStorage 置 whole 可以一键回到整段合成
+const SPEAK_MODE = (function () {
+  try {
+    const q = new URLSearchParams(location.search).get('speakmode');
+    if (q === 'whole' || q === 'segmented') return q;
+    return sessionStorage.getItem('pc_kid_speakmode') === 'whole' ? 'whole' : 'segmented';
+  } catch (e) { return 'segmented'; }
+})();
+
+const ttsAuth = () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + token });
+let ttsAbort = null;      // 当前段的网络请求，插话时 abort
+let ttsTaskId = null;     // 当前朗读任务号，插话时 DELETE（服务端不再合成后面几段）
+
+/** 建朗读任务：只切段不合成，返回 {task_id, segments:[{index,text,..}]}。 */
+async function createTTSTask(text) {
+  const res = await fetch(`/api/v1/children/${childId}/tts-tasks`, {
+    method: 'POST', headers: ttsAuth(), body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error('tts-task ' + res.status);
+  return res.json();
+}
+
+/** 取第 index 段音频（wav blob）。 */
+async function fetchTTSSegment(taskId, index, signal) {
+  const res = await fetch(`/api/v1/children/${childId}/tts-tasks/${taskId}/segments/${index}`, {
+    headers: { Authorization: 'Bearer ' + token }, signal,
+  });
+  if (!res.ok) return null;
+  return res.blob();
+}
+
+/** 整段合成（回退模式用）。 */
+async function fetchTTS(text) {
+  const res = await fetch(`/api/v1/children/${childId}/tts`, {
+    method: 'POST', headers: ttsAuth(), body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error('TTS ' + res.status);
+  return res.blob();
+}
+
+/**
+ * 分段播：先建任务（只切段），首段回来就入队开播；后续段边播边取、边取边排。
+ * 服务端是「一个模型实例、顺序合成」，所以客户端也只顺序取——并行取不会更快，
+ * 但会打乱「谁先合成」的优先级。
+ * 出声从「整段合成完」的 4~9 秒压到「首段合成完」的 1~2 秒级。
+ */
+async function speakSegmented(rawText, onDone) {
+  const text = speakText(rawText);
+  if (!text) { if (onDone) onDone(); return false; }
+  if (SPEAK_MODE === 'whole') return speakPipelined(rawText, onDone);
+  // 兜底：万一手机上还是上一版播放器（没有 beginTurn），别让整条链路死在这里
+  if (typeof audioPlayer.beginTurn !== 'function') {
+    console.warn('播放器是旧版，退回整段合成');
+    return speakPipelined(rawText, onDone);
+  }
+
+  const myId = ++speakTask;
+  const turn = audioPlayer.beginTurn();          // 停掉上一轮、清空队列
+  if (duplex && duplexOn) duplex.startSpeaking(); // 进 SPEAKING，开始盯插话
+
+  let meta = null;
+  try {
+    meta = await createTTSTask(text);
+  } catch (e) {
+    if (myId !== speakTask) return false;
+    return speakPipelined(rawText, onDone);      // 服务端不支持分段，退回整段
+  }
+  if (myId !== speakTask) return false;
+  ttsTaskId = meta.task_id;
+
+  const segs = (meta.segments || []).filter(s => (s.text || '').trim());
+  if (!segs.length) return speakPipelined(rawText, onDone);
+
+  const ctrl = new AbortController();
+  ttsAbort = ctrl;
+
+  // 首段：回来就排队开播
+  let first = null;
+  try { first = await fetchTTSSegment(meta.task_id, segs[0].index, ctrl.signal); } catch (e) { first = null; }
+  if (myId !== speakTask) return false;
+  if (!first) {
+    if (duplex && duplexOn) duplex.finishSpeaking();
+    return speakPipelined(rawText, onDone);      // 首段都拿不到，交回整段
+  }
+  await audioPlayer.enqueue(first, turn);
+
+  // 后续段：提前取下一段（播放器负责排队，取回一段排一段）
+  let pending = segs.length > 1 ? fetchTTSSegment(meta.task_id, segs[1].index, ctrl.signal).catch(() => null) : null;
+  for (let i = 1; i < segs.length; i += 1) {
+    if (myId !== speakTask) return false;
+    const blob = await pending;                 // 等第 i 段
+    if (myId !== speakTask) return false;
+    pending = (i + 1 < segs.length)
+      ? fetchTTSSegment(meta.task_id, segs[i + 1].index, ctrl.signal).catch(() => null)
+      : null;
+    if (blob) await audioPlayer.enqueue(blob, turn);
+  }
+
+  await audioPlayer.waitUntilIdle(turn);
+  if (myId !== speakTask) return false;         // 播到一半被打断了
+  if (ttsTaskId === meta.task_id) ttsTaskId = null;
+  if (onDone) onDone();
+  if (duplex && duplexOn) duplex.finishSpeaking();
+  if (audioPlayer.stats.underruns) {
+    console.warn('朗读有断顿：', audioPlayer.stats.underruns, '次，共',
+                 Math.round(audioPlayer.stats.gapMs), 'ms');
+  }
+  return true;
+}
+
+async function speakPipelined(rawText, onDone) {
+  const text = speakText(rawText);
+  if (!text) { if (onDone) onDone(); return false; }
+
+  const myId = ++speakTask;
+  audioPlayer.stop();                                // 先停上一轮
+  if (duplex && duplexOn) duplex.startSpeaking();    // 进 SPEAKING，开始盯插话
+
+  let blob = null;
+  try {
+    blob = await fetchTTS(text);
+  } catch (e) {
+    if (duplex && duplexOn) duplex.finishSpeaking();
+    return false;
+  }
+  if (myId !== speakTask) return false;              // 等合成的时候被打断了
+
+  // 交给 Web Audio 播：不再碰 <audio>，也不再反复切 src
+  const played = await audioPlayer.play(blob);
+  if (onDone) onDone();
+  if (duplex && duplexOn) duplex.finishSpeaking();   // 说完了，继续听
+  return played && myId === speakTask;
+}
+
+/** 英文判断：英文占绝对主体才走浏览器 en-US，避免中文里夹几个英文词就换声音。 */
+function isMostlyEnglish(text) {
+  const cjk = (text.match(/[\u3400-\u9fff]/g) || []).length;
+  const latin = (text.match(/[A-Za-z]/g) || []).length;
+  return latin >= 20 && latin > cjk * 2;
+}
+
+function loadEnglishVoice() {
+  return new Promise((resolve) => {
+    const pick = () => (speechSynthesis.getVoices() || []).find(v => /^en[-_]US/i.test(v.lang))
+      || (speechSynthesis.getVoices() || []).find(v => /^en[-_]/i.test(v.lang))
+      || (speechSynthesis.getVoices() || []).find(v => /english/i.test(v.name));
+    const now = pick();
+    if (now) return resolve(now);
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(pick() || null); } };
+    speechSynthesis.addEventListener('voiceschanged', finish, { once: true });
+    setTimeout(finish, 1200);
+  });
+}
+
+/** 英文按句子切块逐个播，不截断；块间靠 onend 串起来。 */
+function englishSpeechChunks(text) {
+  const sentences = text.match(/[^.!?]+[.!?]+["'”’)]*|[^.!?]+$/g) || [text];
+  const chunks = [];
+  let buf = '';
+  for (const s of sentences) {
+    if (buf && (buf + s).length > 220) { chunks.push(buf.trim()); buf = s; }
+    else buf += s;
+  }
+  if (buf.trim()) chunks.push(buf.trim());
+  return chunks.filter(Boolean);
+}
+
+/** 英文朗读：浏览器 en-US，完整读，不经过本地中文 TTS。 */
+async function speakEnglish(text, btn) {
+  if (!('speechSynthesis' in window)) {
+    showErr('#chatErr', '这个浏览器不支持英文朗读');
+    if (btn) btn.textContent = '🔊 朗读';
+    return false;
+  }
+  const voice = await loadEnglishVoice();
+  if (!voice) {
+    showErr('#chatErr', '系统里没有英文语音包，先装一个英文语音（Windows：设置 → 时间和语言 → 语言 → 添加英语）');
+    if (btn) btn.textContent = '🔊 朗读';
+    return false;
+  }
+  const chunks = englishSpeechChunks(text);
+  if (!chunks.length) return false;
+  speechSynthesis.cancel();
+  if (btn) { btn.disabled = true; btn.textContent = '🔊 读…'; }
+  return new Promise((resolve) => {
+    let i = 0;
+    const next = () => {
+      if (i >= chunks.length) {
+        if (btn) { btn.disabled = false; btn.textContent = '🔊 朗读'; }
+        resolve(true);
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(chunks[i++]);
+      u.lang = 'en-US';
+      u.voice = voice;
+      u.rate = 0.95;
+      u.onend = () => setTimeout(next, 60);
+      u.onerror = (e) => {
+        if (btn) { btn.disabled = false; btn.textContent = '🔊 朗读'; }
+        if (e && e.error !== 'interrupted' && e.error !== 'canceled') {
+          showErr('#chatErr', '英文朗读失败：' + (e.error || '浏览器语音不可用'));
+        }
+        resolve(false);
+      };
+      speechSynthesis.speak(u);
+    };
+    next();
+  });
+}
+
+/** 浏览器自带语音（没网/没配 key 时的兜底，中文）。 */
+function speakLocal(text, btn) {
+  if (!('speechSynthesis' in window)) {
+    showErr('#chatErr', '这个浏览器不支持朗读');
+    if (btn) btn.textContent = '🔊 朗读';
+    return;
+  }
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'zh-CN';
+  u.rate = 0.9;
+  const zh = (speechSynthesis.getVoices() || []).find(v => /zh|Chinese/i.test(v.lang + v.name));
+  if (zh) u.voice = zh;
+  if (btn) btn.textContent = '🔊 读…';
+  u.onend = () => { if (btn) btn.textContent = '🔊 朗读'; };
+  u.onerror = () => { if (btn) btn.textContent = '🔊 朗读'; };
+  speechSynthesis.speak(u);
+}
+
+/** 点某条回复的「🔊 朗读」：英文走浏览器，中文仍走本地分段 TTS。 */
+async function speak(btn) {
+  const msg = btn && btn.closest ? btn.closest('.msg') : null;
+  const text = msg ? (msg.getAttribute('data-text') || '') : '';
+  if (!text) { showErr('#chatErr', '这条消息没有可朗读的文字'); return; }
+  audioPlayer.unlock();                 // 必须在这个真实点击手势里解锁
+  if (isMostlyEnglish(text)) {
+    await speakEnglish(text, btn);      // 英文不截断、不走中文 Melo
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '🔊 读…'; }
+  let ok = false;
+  try { ok = await speakSegmented(text, null); }
+  catch (e) { speakFail(e); }
+  if (!ok) speakLocal(speakText(text), btn);
+  if (btn) { btn.disabled = false; btn.textContent = '🔊 朗读'; }
+}
+
+/** 自动朗读：英文走浏览器，中文仍优先本地。 */
+async function maybeAutoSpeak(raw) {
+  const text = (raw || '').trim();
+  if (!autoSpeak || !text) return;
+  if (isMostlyEnglish(text)) {
+    await speakEnglish(text, null);
+    return;
+  }
+  const ok = await speakSegmented(text, () => showErr('#chatErr', '自动朗读：念完了'));
+  if (!ok) {
+    showErr('#chatErr', '云端朗读失败，改用手机自带语音');
+    speakLocal(speakText(text), null);
+  }
+}
+
+
+/* ---------- 连续对话（伪双工，voice.js） ---------- */
+let duplex = null;
+let duplexOn = false;
+
+function duplexSupported() {
+  return !!(window.VoiceDuplex && navigator.mediaDevices && window.AudioContext);
+}
+
+async function toggleDuplex() {
+  if (!duplexSupported()) {
+    showErr('#chatErr', '这个浏览器不支持连续对话，用打字吧');
+    return;
+  }
+  if (duplexOn) { stopDuplex(); return; }
+
+  duplex = new VoiceDuplex({
+    onState(st) {
+      const btn = document.querySelector('#duplexBtn');
+      if (btn) btn.textContent = st === 'listening' ? '🎧' : st === 'speaking' ? '🔊' : '⏳';
+      if (st === 'listening') showErr('#chatErr', '在听…说完会自动发（再点一下 🎧 退出）');
+      if (st === 'processing') showErr('#chatErr', '听完了，正在转文字…');
+    },
+    onSpeechEnd(blob, taskId) {
+      handleDuplexUtterance(blob, taskId).catch(e => showErr('#chatErr', '处理失败：' + e.message));
+    },
+    onBargeIn() {
+      stopSpeaking();                 // 孩子开口：立刻闭嘴、清队列
+      showErr('#chatErr', '听你说～');
+    },
+    onError(msg) { showErr('#chatErr', msg); },
+  });
+
+  const ok = await duplex.open();
+  if (!ok) { duplex = null; return; }
+  duplexOn = true;
+  document.querySelector('#duplexBtn').classList.add('recording');
+  duplex.startListening();
+}
+
+function stopDuplex() {
+  duplexOn = false;
+  const btn = document.querySelector('#duplexBtn');
+  if (btn) { btn.classList.remove('recording'); btn.textContent = '🎧'; }
+  if (duplex) { duplex.close(); duplex = null; }
+  showErr('#chatErr', '');
+}
+
+async function handleDuplexUtterance(blob, taskId) {
+  const ext = (blob.type || '').includes('mp4') ? 'm4a'
+            : (blob.type || '').includes('ogg') ? 'ogg' : 'webm';
+  const fd = new FormData();
+  fd.append('file', blob, 'voice.' + ext);
+  if (convId) fd.append('conversation_id', convId);
+
+  // 先试全模态：音频直接进模型，一步出回复（实测 1.3s，比 ASR+LLM 快 3 倍）
+  let omniReply = null;
+  let r_heard = '';
+  try {
+    const r = await api(`/children/${childId}/voice-chat`, { method: 'POST', body: fd });
+    if (r && r.reply) {
+      convId = r.conversation_id;
+      omniReply = r.reply;
+      r_heard = r.heard || '';
+    }
+  } catch (e) {
+    // 503/其他 → 静默回退到原来的 ASR 链路，孩子不该看见技术故障
+    omniReply = null;
+  }
+
+  if (omniReply) {
+    if (duplex && !duplex.isTaskCurrent(taskId)) return;
+    // 双保险：VAD 已经调严了，但如果模型听起来只有一两个字（咳嗽、嗯、噪音），
+    // 就当没听见继续听——别把一句空话发出去，孩子会觉得助理在自言自语
+    const heard = (r_heard || '').replace(/[\s，。！？、,.!?]/g, '');
+    if (heard.length < 2) {
+      if (duplex) duplex.startListening();
+      return;
+    }
+    await loadMessages();
+    await loadConversations();
+    if (autoSpeak) speakSegmented(omniReply, null).catch(speakFail);
+    showErr('#chatErr', '');
+    if (duplex) duplex.startListening();
+    return;
+  }
+
+  // —— 下面是原来的路：ASR 转文字 → 填进输入框 → 正常发消息 ——
+  const fd2 = new FormData();
+  fd2.append('file', blob, 'voice.' + ext);
+  const res = await api(`/children/${childId}/transcribe`, { method: 'POST', body: fd2 });
+  if (duplex && !duplex.isTaskCurrent(taskId)) return;   // 这一轮已经作废
+
+  const said = (res.text || '').trim();
+  if (!said) {
+    if (duplex) duplex.startListening();                 // 没听清，继续听
+    return;
+  }
+  document.querySelector('#say').value = said;
+  await send();
+  if (duplex) duplex.startListening();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!duplex) return;
+  if (document.hidden) duplex.suspend();
+  else duplex.resume();
+});
+
+function bindDuplex() {
+  const btn = document.querySelector('#duplexBtn');
+  if (!btn || btn.dataset.bound) return;
+  btn.dataset.bound = '1';
+  btn.addEventListener('click', (e) => { e.preventDefault(); toggleDuplex(); });
+}
+
+/* ---------- 发送 ---------- */
+async function send() {
+  stopSpeaking();          // 发新消息前，先把上一句念完的停掉
+
+  if (sending) return;
+  showErr('#chatErr', '');
+  const input = document.querySelector('#say');
+  const text = input.value.trim();
+  if (!text) return;
+  sending = true;
+  const btn = document.querySelector('#sendBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '发送中'; }
+
+  const box = document.querySelector('#messages');
+  if (box.querySelector('.hello')) box.innerHTML = '';
+  const pending = document.createElement('div');
+  pending.className = 'msg user pending';
+  pending.textContent = text;
+  box.appendChild(pending);
+  box.scrollTop = box.scrollHeight;
+  input.value = '';
+
+  try {
+    if (!convId) { await newConversation(); box.innerHTML = ''; box.appendChild(pending); }
+    const r = await api(`/conversations/${convId}/messages`, {
+      method: 'POST', body: JSON.stringify({ content: text })
+    });
+    if (r.ai_error) showErr('#chatErr', '助理暂时没回上：' + r.ai_error);
+    await loadMessages();
+    await loadConversations();
+    // 自动朗读：接口返回的是 assistant_message.content（不是 r.content）
+    const replyText = r && r.assistant_message ? r.assistant_message.content : '';
+    if (!autoSpeak) {
+      showErr('#chatErr', '（自动朗读是关的：点右上角 🔈 打开）');
+    } else if (!replyText) {
+      showErr('#chatErr', '（没拿到回复文字，自动朗读跳过）');
+    } else {
+      speakSegmented(replyText, null).catch(speakFail);
+    }
+  } catch (e) {
+    pending.classList.remove('pending');
+    pending.classList.add('failed');
+    pending.innerHTML = esc(text) + '<span class="send-fail">发送失败，内容已放回输入框</span>';
+    input.value = text;
+    showErr('#chatErr', e.message);
+  } finally {
+    sending = false;
+    if (btn) { btn.disabled = false; btn.textContent = '发送'; }
+  }
+}
+
+/* ---------- 设置页 ---------- */
+async function openPage(which) {
+  toggleMenu();
+  const page = document.querySelector('#page');
+  const title = document.querySelector('#pageTitle');
+  const body = document.querySelector('#pageBody');
+  page.classList.add('on');
+  if (which === 'name') {
+    title.textContent = '名字与称呼';
+    body.innerHTML = '<div class="empty">加载中…</div>';
+    try {
+      const me = await api('/children/' + childId + '/identity');
+      body.innerHTML = `
+        <div class="item">
+          <label for="wantName">你想让我叫你什么？</label>
+          <input id="wantName" maxlength="20" placeholder="比如：小名、昵称" value="${esc(me.nickname || '')}">
+          <div class="muted" style="margin-top:8px">你叫 ${esc(me.child_name || '这个孩子')}；改称呼不会改名字。</div>
+          <div style="margin-top:16px"><button class="btn" onclick="saveIdentity()">保存称呼</button></div>
+          <div id="nameErr" class="err"></div>
+        </div>`;
+    } catch (e) { body.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
+    return;
+  } else if (which === 'memory') {
+    title.textContent = '我的记忆';
+    body.innerHTML = '<div class="empty">加载中…</div>';
+    try {
+      const list = await api(`/children/${childId}/memories`);
+      body.innerHTML = list.length ? list.map(m => `
+        <div class="item">
+          <div>${esc(m.summary || m.content || '')}</div>
+          <div class="muted" style="margin-top:8px">${esc((m.created_at || '').slice(0, 10))}</div>
+        </div>`).join('') : '<div class="empty">还没有记住的事。</div>';
+    } catch (e) { body.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
+  } else if (which === 'password') {
+    title.textContent = '改密码';
+    body.innerHTML = `
+      <div class="item">
+        <label for="oldPw">现在的密码</label>
+        <input id="oldPw" type="password" autocomplete="current-password" placeholder="现在的密码">
+        <label for="newPw">新密码（至少 6 位）</label>
+        <input id="newPw" type="password" autocomplete="new-password" placeholder="新密码">
+        <div style="margin-top:16px"><button class="btn" onclick="changePassword()">改成这个</button></div>
+        <div id="pwErr" class="err"></div>
+      </div>`;
+    return;
+  } else {
+    title.textContent = '隐私与授权';
+    body.innerHTML = '<div class="empty">加载中…</div>';
+    try {
+      const list = await api(`/children/${childId}/sensitive-permissions`);
+      const label = { read_chat: '能看聊天记录', review_memory: '能审核记忆' };
+      body.innerHTML = (list && list.length ? list.map(p => `
+        <div class="item">
+          <b>${esc(p.display_name || p.email || '家人')}</b>
+          <div class="muted">${esc(label[p.permission] || p.permission)} · 由 ${esc(p.granted_by_display_name || '—')} 批准</div>
+        </div>`).join('') : '<div class="empty">现在没有别人能看你的聊天。</div>');
+    } catch (e) { body.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
+  }
+}
+async function saveIdentity() {
+  showErr('#nameErr', '');
+  const nickname = document.querySelector('#wantName').value.trim();
+  try {
+    await api('/children/' + childId + '/identity', {
+      method: 'PATCH',
+      body: JSON.stringify({ nickname }),
+    });
+    closePage();
+  } catch (e) { showErr('#nameErr', e.message); }
+}
+
+async function changePassword() {
+  showErr('#pwErr', '');
+  const oldPw = document.querySelector('#oldPw').value;
+  const newPw = document.querySelector('#newPw').value;
+  if (!oldPw || !newPw) { showErr('#pwErr', '两个都要填'); return; }
+  try {
+    await api('/auth/change-password', {
+      method: 'POST', body: JSON.stringify({ old_password: oldPw, new_password: newPw })
+    });
+    alert('密码改好了，请重新登录。');
+    logout();
+  } catch (e) { showErr('#pwErr', e.message); }
+}
+
+function closePage() { document.querySelector('#page').classList.remove('on'); }
+
+document.addEventListener('click', e => {
+  const menu = document.querySelector('#menu');
+  if (menu.classList.contains('on') && !menu.contains(e.target) && !e.target.closest('.icon-btn')) {
+    menu.classList.remove('on');
+  }
+});
+
+window.addEventListener('error', e => {
+  const el = document.querySelector('#loginErr');
+  if (el) el.textContent = '页面出错：' + (e.message || '未知');
+});
+window.addEventListener('unhandledrejection', e => {
+  const el = document.querySelector('#loginErr');
+  if (el) el.textContent = '请求出错：' + ((e.reason && e.reason.message) || e.reason || '未知');
+});
+
+if (token) boot().catch(e => { showErr('#loginErr', e.message); });
+</script>
+
+<!-- 摸底答题（全屏，和聊天完全分开：答题时不打字聊、不调助理） -->
+<div id="exam">
+  <header class="exam-top">
+    <button class="icon-btn" onclick="closeExam()" aria-label="先不做了">✕</button>
+    <div class="exam-title" id="examTitle">摸底</div>
+    <div class="exam-count" id="examCount"></div>
+  </header>
+  <div class="exam-progress"><i id="examBar"></i></div>
+  <main class="exam-body">
+    <div class="exam-card" id="examCard"></div>
+  </main>
+  <footer class="exam-foot" id="examFoot"></footer>
+</div>
+
+<style>
+  #exam { position: fixed; top: 0; left: 0; right: 0; height: var(--app-h, 100dvh);
+        z-index: 80; display: none; flex-direction: column;
+          background: #0e2a33; color: #f3f7f4; }
+  #exam.on { display: flex; }
+  .exam-top { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px;
+              background: rgba(255,255,255,.04); }
+  .exam-title { flex: 1; font-size: 16px; font-weight: 600; }
+  .exam-count { font-size: 14px; opacity: .75; }
+  .exam-progress { height: 4px; margin: 0 16px 4px; border-radius: 4px; background: rgba(255,255,255,.14); }
+  .exam-progress i { display: block; height: 100%; width: 0; border-radius: 4px;
+                     background: #7fd6a5; transition: width .25s; }
+  .exam-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 16px 14px; }
+  .exam-card { max-width: 760px; margin: 8px auto 0; background: #fbfdfb; color: #16302a;
+               border-radius: 22px; padding: 22px 20px; box-shadow: 0 18px 50px rgba(0,0,0,.28); }
+  .exam-badge { display: inline-block; font-size: 12px; padding: 2px 10px; border-radius: 999px;
+                background: #e6f3ea; color: #2c6b4a; margin-right: 6px; }
+  .exam-no { font-size: 13px; color: #6b7b74; margin-bottom: 8px; }
+  .exam-stem { font-size: 21px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+  .exam-opts { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+  .exam-opt { text-align: left; font-size: 18px; padding: 14px 16px; border-radius: 16px;
+              border: 1.5px solid #d5e2da; background: #fff; color: #16302a; line-height: 1.5; }
+  .exam-opt.sel { border-color: #2c8a5c; background: #e8f7ee; }
+  .exam-text { width: 100%; box-sizing: border-box; min-height: 130px; margin-top: 16px;
+               font-size: 19px; line-height: 1.7; padding: 14px; border-radius: 16px;
+               border: 1.5px solid #d5e2da; background: #fff; color: #16302a; resize: vertical; }
+  .exam-hintline { margin-top: 12px; font-size: 14px; color: #6b7b74; }
+  .exam-foot { display: flex; gap: 10px; padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
+               background: #0b232b; }
+  .exam-foot .btn2 { flex: 1; border: 0; border-radius: 16px; padding: 15px; font-size: 17px;
+                     background: rgba(255,255,255,.1); color: #f3f7f4; }
+  .exam-foot .btn2.main { background: #7fd6a5; color: #0d2a1c; font-weight: 700; }
+  .exam-foot .btn2:disabled { opacity: .45; }
+  .exam-result .exam-stem { font-size: 19px; }
+  .exam-result h3 { margin: 16px 0 6px; font-size: 17px; }
+  .exam-result li { margin: 4px 0; font-size: 15px; line-height: 1.6; }
+</style>
+
+<script>
+/* ---------- 摸底答题（孩子端） ----------
+   三条硬规矩写在这段代码里：
+   1. 全屏作答，和聊天物理分开——答题时助理不在场，也没法「不小心讲答案」；
+   2. 每答一道就 PUT 保存，退出/关机/断网都不丢，回来接着做；
+   3. 交卷后的结果只有「会的 / 还要练的 / 接下来」，没有分数、没有排名、没有文件。 */
+let examState = null;
+let examChoice = null;     // 孩子点了哪个选项（本地即时反馈）
+let examSaveTimer = 0;
+let examBrief = null;
+
+async function loadExamEntry() {
+  const btn = document.querySelector('#examEntry');
+  if (btn) btn.hidden = false;          // 常驻：有没有卷子都在
+  try {
+    const brief = await api('/children/' + childId + '/assessment');
+    examBrief = brief && brief.available ? brief : null;
+    if (!btn) return;
+    const hasReview = !!(examBrief && (examBrief.wrong_items || []).length);
+    btn.title = examBrief
+      ? (examBrief.attempt_id ? '接着做摸底' : (hasReview ? '看上次错题' : '开始摸底'))
+      : '现在没有试卷';
+    btn.textContent = examBrief && examBrief.attempt_id ? '⏯' : (hasReview ? '🔎' : '📝');
+    btn.style.opacity = examBrief ? '1' : '0.45';   // 没卷时淡一点，告诉孩子「现在没有」
+  } catch (e) {
+    examBrief = null;
+    if (btn) { btn.title = '现在没有试卷'; btn.style.opacity = '0.45'; }
+  }
+}
+
+// 定期问一下有没有新卷子，家长发了不用刷新页面
+setInterval(() => { if (!document.hidden) loadExamEntry().catch(() => {}); }, 60000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) loadExamEntry().catch(() => {});
+});
+
+function examEsc(s) { return esc(s); }
+
+function openExam() {
+  if (!examBrief) {
+    showErr('#chatErr', '现在没有要做的卷子。等家长发一张，再点这里。');
+    loadExamEntry().catch(() => {});
+    return;
+  }
+  document.querySelector('#exam').classList.add('on');
+  if (examBrief.attempt_id) renderExamResume();
+  else if ((examBrief.wrong_items || []).length) renderExamReview();
+  else renderExamStart();
+}
+
+function renderExamReview() {
+  const wrong = examBrief.wrong_items || [];
+  document.querySelector('#examTitle').textContent = '上次的错题';
+  document.querySelector('#examCount').textContent = '';
+  document.querySelector('#examBar').style.width = '100%';
+  document.querySelector('#examCard').className = 'exam-card exam-result';
+  document.querySelector('#examCard').innerHTML =
+    '<div class="exam-badge">复习</div>'
+    + '<div class="exam-stem">上次错的题在这里，先自己回看一遍；想不通再回聊天里问。</div>'
+    + '<ul>' + wrong.map(q =>
+        '<li><b>第 ' + q.no + ' 题</b>'
+        + (q.point ? ' · ' + examEsc(q.point) : '')
+        + (q.stem ? '<div class="exam-hintline">' + examEsc(q.stem) + '</div>' : '')
+        + '</li>').join('') + '</ul>';
+  document.querySelector('#examFoot').innerHTML =
+    '<button class="btn2 main" onclick="closeExam()">回去聊天</button>';
+}
+
+async function renderExamStart() {
+  const card = document.querySelector('#examCard');
+  document.querySelector('#examTitle').textContent = examBrief.title || '摸底';
+  document.querySelector('#examFoot').innerHTML = '';
+  card.innerHTML = '<div class="exam-badge">摸底</div>'
+    + '<div class="exam-stem">' + examEsc(examBrief.title || '摸底') + '</div>'
+    + '<div class="exam-hintline">' + examBrief.item_count + ' 道题，一题一页；不会的可以跳过去，'
+    + '写过的会自动存，中途退出也不丢。</div>'
+    + '<div class="exam-hintline">做好了想交卷就交，没有时间限制。</div>';
+  document.querySelector('#examCount').textContent = '';
+  document.querySelector('#examBar').style.width = '0%';
+  document.querySelector('#examFoot').innerHTML =
+    '<button class="btn2" onclick="closeExam()">先不做了</button>'
+    + '<button class="btn2 main" onclick="startExam()">开始</button>';
+}
+
+async function startExam() {
+  try {
+    const state = await api('/children/' + childId + '/assessments/' + examBrief.assessment_id
+      + '/attempts', { method: 'POST', body: JSON.stringify({}) });
+    examState = state;
+    examChoice = null;
+    renderExamQuestion(0);
+  } catch (e) {
+    document.querySelector('#examCard').innerHTML =
+      '<div class="exam-stem">现在开不了：' + examEsc(e.message) + '</div>';
+    document.querySelector('#examFoot').innerHTML =
+      '<button class="btn2" onclick="closeExam()">知道了</button>';
+  }
+}
+
+async function renderExamResume() {
+  document.querySelector('#examTitle').textContent = examBrief.title || '摸底';
+  document.querySelector('#examCard').innerHTML = '<div class="exam-stem">正在接着做…</div>';
+  try {
+    const state = await api('/attempts/' + examBrief.attempt_id);
+    examState = state;
+    const first = findNextUnanswered(state);
+    renderExamQuestion(first);
+  } catch (e) {
+    closeExam();
+    showErr('#chatErr', '接着做没成功：' + e.message);
+  }
+}
+
+function findNextUnanswered(state) {
+  const qs = state.questions || [];
+  for (let i = 0; i < qs.length; i++) {
+    if (!(state.answers && state.answers[qs[i].no])) return i;
+  }
+  return 0;
+}
+
+function examAnsweredCount(state) {
+  return Object.keys((state && state.answers) || {}).filter(k => (state.answers[k] || '').trim()).length;
+}
+
+function renderExamQuestion(index) {
+  const qs = examState.questions || [];
+  if (!qs.length) return;
+  const q = qs[index];
+  examState.index = index;
+  examChoice = null;
+  document.querySelector('#examCount').textContent = (index + 1) + ' / ' + qs.length;
+  const done = examAnsweredCount(examState);
+  document.querySelector('#examBar').style.width = Math.round(done / qs.length * 100) + '%';
+
+  const kind = q.kind || '填空';
+  const saved = (examState.answers && examState.answers[q.no]) || '';
+  let body = '';
+  if (kind === '选择' || kind === '判断') {
+    const options = (q.options && q.options.length) ? q.options : ['√', '×'];
+    body = '<div class="exam-opts">' + options.map((opt, i) =>
+      `<button class="exam-opt${saved === opt ? ' sel' : ''}" data-i="${i}"
+              onclick="pickExamOption(${i}, this)">${examEsc(opt)}</button>`).join('') + '</div>';
+    if (saved && options.indexOf(saved) < 0 && saved.trim()) {
+      body += '<div class="exam-hintline">之前写的是：' + examEsc(saved) + '</div>';
+    }
+  } else {
+    const placeholder = kind === '计算' ? '把算式和答案都写上' : '写你的答案';
+    body = '<textarea class="exam-text" id="examInput" placeholder="' + placeholder
+      + '" oninput="scheduleExamSave(' + q.no + ')">' + examEsc(saved) + '</textarea>'
+      + '<div class="exam-hintline">想不出就先跳过，回头再写。</div>';
+  }
+
+  document.querySelector('#examCard').innerHTML =
+    '<div class="exam-no">第 ' + q.no + ' 题' + (q.point ? ' · ' + examEsc(q.point) : '') + '</div>'
+    + '<div><span class="exam-badge">' + examEsc(kind) + '</span>'
+    + (q.level ? '<span class="exam-badge">' + examEsc(q.level) + '</span>' : '') + '</div>'
+    + '<div class="exam-stem">' + examEsc(q.stem) + '</div>' + body;
+
+  const isLast = index >= qs.length - 1;
+  document.querySelector('#examFoot').innerHTML =
+    '<button class="btn2" ' + (index === 0 ? 'disabled' : '') + ' onclick="examPrev()">上一题</button>'
+    + '<button class="btn2" onclick="closeExam()">先存着</button>'
+    + (isLast ? '<button class="btn2 main" onclick="submitExam()">交卷</button>'
+              : '<button class="btn2 main" onclick="examNext()">下一题</button>');
+}
+
+function pickExamOption(i, el) {
+  const q = examState.questions[examState.index];
+  const options = (q.options && q.options.length) ? q.options : ['√', '×'];
+  examChoice = options[i];
+  document.querySelectorAll('.exam-opt').forEach(b => b.classList.remove('sel'));
+  el.classList.add('sel');
+  saveExamAnswer(q.no, examChoice, 'choice');
+}
+
+function scheduleExamSave(no) {
+  clearTimeout(examSaveTimer);
+  const box = document.querySelector('#examInput');
+  const text = box ? box.value : '';
+  examSaveTimer = setTimeout(() => saveExamAnswer(no, text, 'text'), 600);
+}
+
+async function saveExamAnswer(no, text, kind) {
+  if (!examState || !examState.id) return;
+  try {
+    const state = await api('/attempts/' + examState.id + '/answers/' + no, {
+      method: 'PUT', body: JSON.stringify({ answer_kind: kind, answer_text: text }),
+    });
+    examState.answers = state.answers;
+    examState.answered_count = state.answered_count;
+    document.querySelector('#examBar').style.width =
+      Math.round(examAnsweredCount(examState) / (examState.questions || []).length * 100) + '%';
+  } catch (e) {
+    showErr('#chatErr', '这一题没存上：' + e.message + '（再点一下会重试）');
+  }
+}
+
+function examPrev() {
+  flushExamSave();
+  if (examState.index > 0) renderExamQuestion(examState.index - 1);
+}
+
+function examNext() {
+  flushExamSave();
+  const qs = examState.questions || [];
+  if (examState.index < qs.length - 1) renderExamQuestion(examState.index + 1);
+}
+
+function flushExamSave() {
+  clearTimeout(examSaveTimer);
+  const box = document.querySelector('#examInput');
+  if (box && examState && examState.questions && examState.questions[examState.index]) {
+    const q = examState.questions[examState.index];
+    if (box.value.trim() !== ((examState.answers && examState.answers[q.no]) || '').trim()) {
+      saveExamAnswer(q.no, box.value, 'text');
+    }
+  }
+}
+
+async function submitExam() {
+  flushExamSave();
+  const done = examAnsweredCount(examState);
+  if (!done) { alert('先写一道题再交卷吧。'); return; }
+  if (!confirm('交卷之后就不能改了。还有 ' + ((examState.questions || []).length - done)
+               + ' 道空着，确定交吗？')) return;
+  document.querySelector('#examCard').innerHTML = '<div class="exam-stem">正在看你的作答…</div>';
+  document.querySelector('#examFoot').innerHTML = '';
+  try {
+    const result = await api('/attempts/' + examState.id + '/submit', { method: 'POST' });
+    renderExamResult(result);
+    loadExamEntry();
+  } catch (e) {
+    document.querySelector('#examCard').innerHTML =
+      '<div class="exam-stem">交卷没成功：' + examEsc(e.message) + '</div>';
+    document.querySelector('#examFoot').innerHTML =
+      '<button class="btn2" onclick="closeExam()">知道了</button>'
+      + '<button class="btn2 main" onclick="submitExam()">再试一次</button>';
+  }
+}
+
+function renderExamResult(result) {
+  const counts = result.counts || {};
+  const solid = result.solid_points || [];
+  const weak = result.weak_points || [];
+  const steps = result.next_steps || [];
+  document.querySelector('#examTitle').textContent = '这一轮看完了';
+  document.querySelector('#examCount').textContent = '';
+  document.querySelector('#examBar').style.width = '100%';
+  document.querySelector('#examCard').className = 'exam-card exam-result';
+  document.querySelector('#examCard').innerHTML =
+    '<div class="exam-badge">做完了</div>'
+    + '<div class="exam-stem">' + (counts.correct ? '有 ' + counts.correct + ' 道你已经会了。' : '这一轮做完啦。') + '</div>'
+    + (solid.length ? '<h3>已经会的</h3><ul>' + solid.map(s => '<li>' + examEsc(s) + '</li>').join('') + '</ul>' : '')
+    + (weak.length ? '<h3>还要再练的</h3><ul>' + weak.map(s => '<li>' + examEsc(s) + '</li>').join('') + '</ul>' : '')
+    + (result.wrong_items && result.wrong_items.length
+        ? '<h3>这次错的题</h3><ul>' + result.wrong_items.map(q =>
+            '<li><b>第 ' + q.no + ' 题</b>' + (q.point ? ' · ' + examEsc(q.point) : '') + '</li>').join('') + '</ul>'
+        : '')
+    + (counts.skipped ? '<div class="exam-hintline">有 ' + counts.skipped + ' 道空着，下次可以再试。</div>' : '')
+    + '<h3>接下来</h3><ul>' + (steps.length ? steps.map(s => '<li>' + examEsc(s) + '</li>').join('')
+        : '<li>想接着聊的时候，跟我说哪里不会就行。</li>') + '</ul>';
+  document.querySelector('#examFoot').innerHTML =
+    '<button class="btn2 main" onclick="closeExam()">回去聊天</button>';
+  examState = null;
+  examBrief = null;
+}
+
+function closeExam() {
+  flushExamSave();
+  document.querySelector('#exam').classList.remove('on');
+  if (toastTimer) clearTimeout(toastTimer);
+  loadExamEntry();
+}
+let toastTimer = 0;
+</script>
+</body>
+</html>

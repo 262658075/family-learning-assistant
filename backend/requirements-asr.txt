@@ -1,0 +1,5 @@
+﻿faster-whisper>=1.0,<2
+# faster-whisper 1.2 依赖 av.open(metadata_errors=...)，av 13+ 移除了该参数 → 必须锁 <13
+av>=11,<13
+# 云端 TTS 的免 key 备用通道（火山没配 key 时用它）
+edge-tts>=6.1,<8
