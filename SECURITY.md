@@ -2,7 +2,7 @@
 
 ## Status
 
-Project Companion is an **alpha, local-first prototype**. It is not ready for
+家庭学习助理 is an **alpha, local-first prototype**. It is not ready for
 public internet exposure or for storing real children's personal data.
 
 Before any production-like use, the project still needs work on:

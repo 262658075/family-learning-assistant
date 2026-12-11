@@ -1,6 +1,6 @@
 # GitHub 上国内教育 Skill 调研（2026-12-06 夜）
 
-> 目的：找能借进 Project Companion 的现成中文教育 Skill。
+> 目的：找能借进 家庭学习助理 的现成中文教育 Skill。
 > 仓库已拉到 `references/edu-skills/`（本地副本，未纳入版本库）。
 
 ---

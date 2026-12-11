@@ -1,4 +1,6 @@
-# Project Companion · 家庭 AI 学习助理
+# 家庭学习助理
+
+> Family Learning Assistant · 一个本地优先的家庭 AI 学习助理。
 
 > A local-first AI learning companion for families. Parent setup, child chat,
 > assessments, diagnosis, and review — the learning record stays with the family.
@@ -63,7 +65,7 @@
 
 ```bash
 git clone <this-repo>
-cd project-companion
+cd family-learning-assistant
 cp .env.example .env
 ```
 
